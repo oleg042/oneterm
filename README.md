@@ -23,8 +23,8 @@ what exists; there is no session list to drift out of sync.
 ## What it does
 
 - **All your sessions in one rail**, each showing whether it is working, idle,
-  or blocked waiting on you — driven by Claude Code's own lifecycle hooks, with
-  pane-matching as a fallback.
+  or blocked waiting on you — driven by Claude Code's own lifecycle hooks and
+  its session registry, with pane-matching as a fallback.
 - **A sound when a session needs you**, so you can leave it alone.
 - **Resume any past conversation from any folder** in two keystrokes, sorted by
   when you last actually spoke in it.
@@ -110,7 +110,10 @@ bash test/e2e-hook.sh            # the whole chain, with a real Claude turn
 anything fails.
 
 **Detection is the fragile part.** Whether a session is "working" comes from
-Claude Code's hooks first and pattern-matching the pane second. The patterns
+Claude Code's hooks first, its own registry entry (`~/.claude/sessions/<pid>.json`,
+which stays "busy" while a background agent runs behind an idle prompt — the
+one case the pane cannot show) second, and pattern-matching the pane third. The
+rule that combines them is `decideWorking` in `agentstate.mjs`. The patterns
 live in `detect.mjs` with a comment on each explaining the false positive it
 exists to prevent, and `test/fixtures/*.pane` are real captured panes with
 their expected verdict recorded in `test/expected.json`. If you change a

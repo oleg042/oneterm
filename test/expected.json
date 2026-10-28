@@ -92,5 +92,13 @@
   "waiting": false,
   "why": "IDLE. The turn ended ('Cogitated for 2m 35s \u00b7 done'), there is no spinner line, and the prompt holds typed but unsent text. The only 'still working' on screen is Claude's own PROSE near the top ('asks first if Claude is still working in it'). An unanchored /still (thinking|working)/ matched that sentence and flapped the session work 0->1 against the hook's Stop for as long as it stayed on screen. Captured from a live session, content scrubbed, layout kept.",
   "working": false
+ },
+ "status4_spin0_bgagent1_goalcheckin_prompt0_oabot.pane": {
+  "working": false,
+  "fg": false,
+  "bg": false,
+  "waiting": false,
+  "decidedBy": "  \u25ef general-purpose  Checking identity.py roster removal handling   19m 19s \u00b7 \u2193 387.4k tokens   (the only sign of life, and the pane layer must NOT read it)",
+  "why": "THE 2026-10-26 BUG, at the PANE layer: idle is the correct reading of this screen. The main turn ended ('I'm waiting for its report.'), the prompt holds unsent text, there is no spinner and NO 'Waiting for 1 background agent to finish' line \u2014 Claude Code draws that line only when the pending count changes between two turn ends, and the turns after the spawn were /goal check-ins with the same count, so the line it drew once had scrolled off. The agent panel row below the status line is the only evidence and it is deliberately not matched (a ticking timer is not a shape the patterns own, and the row's lifetime was never proven). The fix lives one layer up: Claude Code's own registry, ~/.claude/sessions/<pid>.json, said status 'busy' the whole time (see registryStatus in agentstate.mjs). Captured live from the OAbot session at 10:18, agent 19 minutes in, rail reading idle."
  }
 }

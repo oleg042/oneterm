@@ -25,11 +25,11 @@ import { WebSocketServer } from 'ws'
 import pty from 'node-pty'
 // Detection lives in its own module so test/detect.test.mjs runs the patterns
 // that actually ship, against panes captured from live sessions.
-import { classify, liveTail, LIVE_LINES, paneWindow, processTable, runsClaude } from './detect.mjs'
+import { classify, liveTail, LIVE_LINES, paneWindow, processTable, claudePid } from './detect.mjs'
 // Same reason as detect.mjs: the tests must run the decision that ships, not a
 // copy of it. This one has been wrong twice, so it is the last place to allow
 // a second implementation to drift.
-import { hookWorking as agentsWorking, applyEvent, decideWorking, pruneAgents,
+import { hookWorking as agentsWorking, applyEvent, decideWorking, pruneAgents, registryStatus,
          tailDiffArms } from './agentstate.mjs'
 // What a branch is called, which conversation it forks and where it lands —
 // pure, so test/branch.test.mjs runs the decisions that ship.
@@ -215,6 +215,15 @@ const HOOK_FILE = join(process.env.HOME, '.oneterm', 'agent-state.json')
  * ANY agent in the session is working. */
 const hookState = new Map()      // our id -> { agents: {claudeSession: {working, at}}, at, transcript }
 const hookWorking = id => agentsWorking(hookState.get(id), Date.now())
+
+/* Claude Code's own registry entry for a live claude — what it says and why
+   it is trusted is with registryStatus in agentstate.mjs. One small file per
+   claude tab per poll; any failure is "no opinion", never an error. */
+const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME, '.claude')
+async function readRegistry(pid) {
+  try { return JSON.parse(await readFile(join(CLAUDE_DIR, 'sessions', `${pid}.json`), 'utf8')) }
+  catch { return undefined }
+}
 const hookQuiet = new Map()      // name -> first time the pane contradicted the hook
 
 async function loadHookState() {
@@ -409,7 +418,9 @@ async function reconcileKinds(list) {
   const now = Date.now()
   for (const s of list) {
     if (!s.panePid) continue
-    const live = runsClaude(s.panePid, table)
+    const pid = claudePid(s.panePid, table)   // also the key to its registry entry
+    const live = pid !== undefined
+    s.claudePid = pid
     if (live || s.cmd !== 'claude') kindMiss.delete(s.name)
     else kindMiss.set(s.name, (kindMiss.get(s.name) ?? 0) + 1)
     const next = live ? 'claude'
@@ -433,9 +444,14 @@ async function annotateWaiting(list) {
       const c    = classify(tail, s.cmd)          // pure, shared with the tests
       const pane = panePulse(s, tail, c)          // pane + latch bookkeeping
 
+      // Claude Code's own status for this tab, when it has written one.
+      const registry = s.claudePid === undefined ? undefined
+        : registryStatus(await readRegistry(s.claudePid), { pid: s.claudePid, tmux: s.name })
+
       // The rule this implements lives in agentstate.mjs, next to the code.
       const d = decideWorking({
         hook: hookWorking(s.id),
+        registry,
         paneWorking: c.working,
         regexWorking: pane.working,
         quietSince: hookQuiet.get(s.name) ?? null,

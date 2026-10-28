@@ -173,7 +173,14 @@ export const BACKGROUND = [
  * shown to drop when an agent finishes, and a counter that never returns to
  * zero pins a session busy for life — the MCP-banner trap again. If the [state]
  * log shows a session going work 0->1 via BACKGROUND and never back, that is
- * the tell. */
+ * the tell.
+ *
+ * And the "Waiting for" line itself is not enough: Claude Code draws it only
+ * when the pending count CHANGES between two turn ends, so a /goal check-in or
+ * an agent hand-back — turns with no human prompt — leaves an agent running
+ * with nothing on screen but the panel row this file refuses. That gap is
+ * closed one layer up, by Claude Code's own registry file: registryStatus in
+ * agentstate.mjs. Fixture: status4_spin0_bgagent1_goalcheckin_prompt0_oabot. */
 
 /* The whole decision, as a pure function of the pane text.
  * Returns { waiting, fg, bg, working, why } — fg and bg are separate because
@@ -232,16 +239,22 @@ export function isInteractiveClaude(cmdline) {
   return !argv.some(a => a === '-p' || a === '--print')
 }
 
-/** Is an interactive claude this pane's process or any descendant of it? */
-export function runsClaude(panePid, table) {
+/** The pid of the interactive claude that is this pane's process or any
+ * descendant of it — undefined when there is none. The pid, not just yes/no,
+ * because it is the key to Claude Code's own registry entry,
+ * ~/.claude/sessions/<pid>.json (see registryStatus in agentstate.mjs). */
+export function claudePid(panePid, table) {
   const seen = new Set(), stack = [Number(panePid)]
   while (stack.length) {
     const pid = stack.pop()
     if (seen.has(pid)) continue
     seen.add(pid)
     const cmd = table.args.get(pid)
-    if (cmd !== undefined && isInteractiveClaude(cmd)) return true
+    if (cmd !== undefined && isInteractiveClaude(cmd)) return pid
     stack.push(...(table.kids.get(pid) ?? []))
   }
-  return false
+  return undefined
 }
+
+/** Is an interactive claude this pane's process or any descendant of it? */
+export const runsClaude = (panePid, table) => claudePid(panePid, table) !== undefined

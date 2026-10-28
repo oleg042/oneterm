@@ -28,6 +28,43 @@ export const AGENT_TTL_MS = 4 * 60 * 60 * 1000
  * session busy forever. Generous, because real turns pass 40 minutes. */
 export const MISSED_STOP_MS = 60_000
 
+/* Claude Code's own verdict on itself. Every interactive claude (2.1.3xx)
+ * keeps a registry entry at ~/.claude/sessions/<pid>.json and rewrites it on
+ * every status change — the same file `claude agents --json` reads. status is
+ * "busy" while a turn runs OR a delegated background agent is alive, "shell"
+ * while only a background shell is, "waiting" when blocked on a prompt, and
+ * "idle" otherwise. The entry also names the tmux pane it was started in.
+ *
+ * Why the pane is not enough: Claude Code draws "Waiting for N background
+ * agents to finish" only when the pending count CHANGES between two turn ends
+ * (a turn_duration whose counts equal the previous one's is dropped unless a
+ * human prompt came between). A /goal loop or an agent hand-back starts turns
+ * with no human prompt, so after the first such turn the line is gone for the
+ * agent's whole life. Observed 2026-10-26: Stop at 10:07, a review agent
+ * running on to 10:30, the rail idle throughout — and this file saying busy
+ * since 09:36.
+ *
+ * Trust rules, each a guard against a stale file:
+ *   - the pid comes from the LIVE process table and must match the entry;
+ *   - the entry must name the tab's own tmux session — a pid reused by a
+ *     claude in another tab, or a file left behind by a dead one, is not ours;
+ *   - an unknown status word is no verdict.
+ * Within those, staleness is bounded by the process: a crash leaves a file,
+ * but a dead pid is never looked up. */
+export const REGISTRY_STATUSES = new Set(['busy', 'shell', 'idle', 'waiting'])
+export const REGISTRY_WORKING  = new Set(['busy', 'shell'])
+
+/** The registry's status for THIS tab's claude, or undefined when the entry
+ * is missing, malformed, or belongs to some other claude. */
+export function registryStatus(entry, { pid, tmux }) {
+  if (!entry || typeof entry !== 'object') return undefined
+  if (entry.pid !== pid) return undefined
+  // "session:@window.%pane" — tmux forbids ':' in a session name, so the
+  // first field is exactly the session.
+  if (typeof entry.tmux !== 'string' || entry.tmux.split(':')[0] !== tmux) return undefined
+  return REGISTRY_STATUSES.has(entry.status) ? entry.status : undefined
+}
+
 /** Working if ANY live agent in the session is working. undefined = never heard. */
 export function hookWorking(entry, now = Date.now(), ttlMs = AGENT_TTL_MS) {
   const agents = entry?.agents
@@ -131,8 +168,14 @@ export function tailDiffArms({ prev, tail, settling, alt, prevAlt }) {
 /**
  * Decide whether a session is working.
  *
- * THE RULE: the hook may only ever ADD "working". It can never veto the pane.
- * A hook event is proof that something happened, never proof that nothing is.
+ * THE RULE: the hook and the registry may only ever ADD "working". Neither
+ * can veto the pane. An event is proof that something happened, never proof
+ * that nothing is; a registry "idle" is one more opinion, not a veto.
+ *
+ * registry is Claude Code's own status for this tab (registryStatus above):
+ * 'busy' or 'shell' is work, whatever the hook or the pane say. That is what
+ * covers a background agent behind an idle prompt — the pane shows nothing
+ * and the hook has already said stop.
  *
  * endedBy says, for a session that is NOT working, what says so — because the
  * page rings "done" on that edge, and only some answers are evidence:
@@ -146,11 +189,18 @@ export function tailDiffArms({ prev, tail, settling, alt, prevAlt }) {
  *             patterns do not know — which rang "done" mid-compaction
  *             (2026-10-14). The page goes idle on it but stays silent.
  */
-export function decideWorking({ hook, paneWorking, regexWorking, quietSince,
+export function decideWorking({ hook, registry, paneWorking, regexWorking, quietSince,
                                 now = Date.now(), missedStopMs = MISSED_STOP_MS }) {
+  const busy = REGISTRY_WORKING.has(registry)
   if (hook === true) {
     if (paneWorking || regexWorking) {
       return { working: true, from: 'hook', why: 'hook:working', quietSince: null, latched: false, endedBy: null }
+    }
+    // Hook says running, pane says nothing — but the registry says busy. A
+    // fact, so the missed-Stop clock below never starts on it.
+    if (busy) {
+      return { working: true, from: 'registry', why: `registry:${registry} (hook start, pane quiet)`,
+               quietSince: null, latched: false, endedBy: null }
     }
     // Hook says running, pane says nothing. Usually a quiet moment mid-turn —
     // but a Stop fired while the host was restarting is gone for good, so
@@ -162,6 +212,12 @@ export function decideWorking({ hook, paneWorking, regexWorking, quietSince,
     }
     return { working: true, from: 'hook', why: 'hook:working (pane quiet)', quietSince: since, latched: false,
              endedBy: null }
+  }
+  // Stopped, or never heard from — but Claude Code's own registry says busy:
+  // a background agent or shell behind an idle prompt (the 2026-10-26 bug).
+  if (busy) {
+    return { working: true, from: 'registry', why: `registry:${registry} — background work behind an idle prompt`,
+             quietSince: null, latched: false, endedBy: null }
   }
   // Stopped, or never heard from: the PANE decides. This branch is the escape
   // hatch whose absence caused failure (1) above.

@@ -16,7 +16,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { classify, liveTail, LIVE_LINES, paneWindow, processTable, isInteractiveClaude,
-         runsClaude } from '../detect.mjs'
+         runsClaude, claudePid } from '../detect.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const expected = JSON.parse(readFileSync(join(HERE, 'expected.json'), 'utf8'))
@@ -161,6 +161,14 @@ console.log('\n6. kind from the process table, not the launch tag')
   is(runsClaude(500, t), false, 'a command line merely mentioning claude does not either')
   is(runsClaude(600, t), true,  'claude run through its versions path')
   is(runsClaude(999, t), false, 'an unknown pane pid is not claude')
+  /* The pid itself, not just yes/no: it is the key to Claude Code's own
+     registry file, ~/.claude/sessions/<pid>.json (see registryStatus). */
+  is(claudePid(100, t), 101, 'the claude under the wrapper shell: its own pid, not the shell\'s')
+  is(claudePid(200, t), 201, 'a claude typed by hand: found two levels down')
+  is(claudePid(300, t), 300, 'a pane that IS claude: the pane pid')
+  is(claudePid(600, t), 601, 'through the versions path')
+  is(claudePid(400, t), undefined, '`claude -p` yields no pid')
+  is(claudePid(999, t), undefined, 'nor does an unknown pane')
   is(isInteractiveClaude('/bin/zsh -l -c claude'), false, 'the wrapper shell itself is not claude')
   is(processTable('').args.size, 0, 'an empty ps read is an empty table (the host then skips, never demotes)')
 }

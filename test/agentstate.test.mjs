@@ -3,7 +3,7 @@
  * the user, or the exact thing a reviewer said would.
  *   node test/agentstate.test.mjs */
 import { hookWorking, applyEvent, decideWorking, pruneAgents, tailDiffArms,
-         AGENT_TTL_MS } from '../agentstate.mjs'
+         registryStatus, AGENT_TTL_MS } from '../agentstate.mjs'
 
 let pass = 0, fail = 0
 const ok  = m => { pass++; console.log(`  \x1b[32m✓\x1b[0m ${m}`) }
@@ -255,6 +255,69 @@ console.log('\n14. what says it ended — the page only chimes on evidence')
         if (!d.working && !['stop', 'pane', 'stale'].includes(d.endedBy)) leaks++
       }
   is(leaks, 0, "every idle answer names its evidence, and only a hook start can be 'stale'")
+}
+
+console.log('\n15. THE REPORTED BUG — a background agent behind an idle prompt (2026-10-26)')
+/* OAbot: the main turn ended (Stop fired at 10:07), a review agent ran on for
+   twenty minutes, and the rail read idle. Claude Code draws "Waiting for 1
+   background agent to finish" only when the pending count CHANGES between two
+   turn ends, and the turns after the one that spawned the agent were /goal
+   check-ins with the same count — so the one line it drew had scrolled off,
+   every foreground pattern missed, and the hook had said stop. What Claude Code
+   does keep current is its own registry, ~/.claude/sessions/<pid>.json: that
+   file said status "busy" the whole time, because a delegated agent counts. */
+{
+  // The real entry, trimmed. The tmux field is what ties it to a tab.
+  const entry = { pid: 67939, sessionId: 'fc4f94d4-7629-4b0c-a756-dcadf87f9fde',
+                  kind: 'interactive', status: 'busy', statusUpdatedAt: 1792996594011,
+                  tmux: 'oneterm_smvebagvj:@16.%16' }
+  const ours = { pid: 67939, tmux: 'oneterm_smvebagvj' }
+  is(registryStatus(entry, ours), 'busy', 'our claude\'s registry entry says busy')
+  is(registryStatus({ ...entry, status: 'shell' }, ours), 'shell', 'a background shell reads as shell')
+  is(registryStatus({ ...entry, status: 'idle' }, ours), 'idle', 'idle is idle')
+  is(registryStatus({ ...entry, status: 'waiting' }, ours), 'waiting', 'blocked on a prompt is waiting')
+  is(registryStatus({ ...entry, tmux: 'oneterm_other:@1.%1' }, ours), undefined,
+     'a file naming ANOTHER tab is not ours — a reused pid, or a claude that moved')
+  is(registryStatus({ ...entry, tmux: undefined }, ours), undefined,
+     'no pane recorded → cannot be tied to a tab → no opinion')
+  is(registryStatus({ ...entry, pid: 1 }, ours), undefined, 'a pid that does not match its own file is ignored')
+  is(registryStatus({ ...entry, status: 'bogus' }, ours), undefined, 'an unknown status word is not a verdict')
+  is(registryStatus(undefined, ours), undefined, 'no file (an older Claude Code) → no opinion')
+  is(registryStatus('garbage', ours), undefined, 'garbage → no opinion')
+
+  const d = decide({ hook: false, paneWorking: false, regexWorking: false, registry: 'busy' })
+  is(d.working, true, 'hook stopped + pane quiet + registry busy → WORKING')
+  is(d.from, 'registry', 'credited to the registry')
+  is(d.why, 'registry:busy — background work behind an idle prompt', 'the log says why')
+  is(d.endedBy, null, 'nothing ended')
+  is(d.latched, false, 'a fact needs no blink tolerance')
+  is(decide({ hook: undefined, paneWorking: false, regexWorking: false, registry: 'shell' }).working, true,
+     'a background shell behind an idle prompt, with no hook at all')
+  const idle = decide({ hook: false, paneWorking: false, regexWorking: false, registry: 'idle' })
+  is(idle.working, false, 'registry idle changes nothing')
+  is(idle.why, 'hook:stopped', 'and takes no credit')
+  is(decide({ hook: false, paneWorking: false, regexWorking: false, registry: 'waiting' }).working, false,
+     'waiting on you is not working')
+
+  // A hook start with a quiet pane gives up after missedStopMs — unless the
+  // registry says the session is busy, which is a fact, not a guess.
+  const t0 = 100_000
+  const s = decide({ hook: true, paneWorking: false, regexWorking: false, quietSince: t0,
+                     now: t0 + MS + 1, registry: 'busy' })
+  is(s.working, true, 'a busy registry outlives the missed-Stop guess')
+  is(s.endedBy, null, 'so nothing is guessed to have ended')
+  is(s.from, 'registry', 'and the registry gets the credit')
+
+  // The registry, like the hook, may only ever ADD working.
+  let violations = 0
+  for (const hook of [true, false, undefined])
+    for (const registry of ['busy', 'shell', 'idle', 'waiting', undefined])
+      for (const regexWorking of [true, false]) {
+        const r = decide({ hook, paneWorking: regexWorking, regexWorking, registry })
+        if (regexWorking && !r.working) violations++
+        if ((registry === 'busy' || registry === 'shell') && !r.working) violations++
+      }
+  is(violations, 0, 'across all 30 combinations: a live pane is never idle, and neither is a busy registry')
 }
 
 console.log(`\n─────────────────────────────\n  ${pass} passed, ${fail} failed`)
