@@ -40,8 +40,10 @@ what exists; there is no session list to drift out of sync.
   Hold a dragged tab over another for a moment to group the two; drag a tab
   half a row past a group's edge to take it out. Drag a group's line to move
   the whole group.
-- **Folders** — a slim strip of folder chips on the rail's left edge slides out
-  when you point at it and folds away on its own. Each chip shows one folder's
+- **Folders** — a slim strip of folder chips on the rail's left edge. Double-click
+  it to slide it out; it folds away on its own when the pointer leaves the rail.
+  Pointing at it does nothing, so a single click on a chip opens that folder and a
+  tab dragged onto a folded chip still files. Each chip shows one folder's
   tabs; drag a tab (or a whole group) onto a chip to file it. A chip's corner
   dot says what is inside: needs you, working or finished — the loudest wins.
   Main is the folder every tab starts in, and a deleted folder's tabs fall back

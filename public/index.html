@@ -85,7 +85,7 @@ body.norail aside{display:none}
 
 /* ── folders: a strip beside the list, copied from lead-listing's sidebar ─────
    The rail is a fixed 254px: a 32px strip of folder chips and the 222px list it
-   always had. Hovering the strip slides it out to 148px and pushes the list 116px
+   always had. Double-clicking the strip slides it out to 148px and pushes the list 116px
    right, OVER the terminal's left edge (a flyout) — the rail's own box never
    changes, so the terminal never re-fits. That is why the strip and the list are
    two absolute layers and why `left` and `width` move, not the rail: the layout
@@ -101,7 +101,8 @@ body.norail aside{display:none}
   transition:left 180ms cubic-bezier(.4,0,.2,1)}
 #rail.out .slist{left:148px;box-shadow:var(--flyout)}
 #strip{position:absolute;left:0;top:0;bottom:0;width:32px;z-index:3;display:flex;flex-direction:column;
-  background:var(--rail);overflow:hidden;transition:width 180ms cubic-bezier(.4,0,.2,1)}
+  background:var(--rail);overflow:hidden;transition:width 180ms cubic-bezier(.4,0,.2,1);
+  user-select:none}   /* a double-click opens it: it must not also select a word */
 #rail.out #strip{width:148px;box-shadow:var(--flyout)}
 /* No header: the strip is chips and nothing else. #chips takes its own height, so the
    "New folder" row sits right under the last chip, and once the column overflows #chips
@@ -1221,7 +1222,7 @@ function chipEl(id, name, counts){
   if (id) c.onpointerdown = e => beginChipDrag(e, c, id)             // Main is pinned: it cannot be dragged
   c.onkeydown = e => { if (e.target === c && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); setView(id) } }
   if (id){                                                            // Main is not a folder: no rename, no menu
-    c.ondblclick = () => startFolderRename(id)
+    c.ondblclick = () => { if (stripOut) startFolderRename(id) }      // folded: the strip's own dblclick opens it instead
     c.oncontextmenu = e => {
       e.preventDefault()
       const kb = e.clientX === 0 && e.clientY === 0                   // the menu key: no pointer to anchor to
@@ -1300,12 +1301,17 @@ function paintEdges(){
 $('chips').addEventListener('scroll', edgeSoon, { passive: true })
 new ResizeObserver(edgeSoon).observe($('chips'))
 
-/* Opening and folding: 60ms after the pointer enters the strip, 240ms after it
-   leaves the WHOLE rail (leaving the strip into the list does not fold — lead
-   listing changed that after its spec). Coming back cancels a pending fold.
-   While something is being edited or dragged the strip never folds: a rename
-   input that lost its strip would keep `renaming` set for good, and the poll
-   stops while that is set. The fold is owed and paid when the hold clears. */
+/* Opening and folding are not symmetrical. The strip opens ONLY on a double-click
+   on it: pointing at it, or dragging over it, never does, so a pass of the mouse
+   along the left edge costs nothing and a folded chip is still a drop target
+   (chipAt reads the strip's rect, whatever width it has). It folds on its own,
+   240ms after the pointer leaves the WHOLE rail (leaving the strip into the list
+   does not fold — lead listing changed that after its spec). Coming back cancels
+   a pending fold. While something is being edited or dragged the strip never
+   folds: a rename input that lost its strip would keep `renaming` set for good,
+   and the poll stops while that is set. The fold is owed and paid when the hold
+   clears. Things that ask for the strip on purpose (a rename from the menu, a
+   new folder) still open it by calling openStrip(). */
 let stripOut = false, stripTimer = null, stripOwed = false, pointerInRail = false
 let fmenu = null, fsureFor = null         // the folder menu / the delete confirmation, while open
 const stripOpen = () => stripOut
@@ -1313,16 +1319,15 @@ const stripHeld = () => !!(drag || renaming || fmenu || fsureFor)
 function setStrip(on){ if (on === stripOut) return; stripOut = on; $('rail').classList.toggle('out', on); titleChips() }
 function openStrip(){ clearTimeout(stripTimer); stripOwed = false; setStrip(true) }
 function closeStrip(){ clearTimeout(stripTimer); stripOwed = false; setStrip(false) }
-function stripSoon(on){
+function foldSoon(){
   clearTimeout(stripTimer)
   stripTimer = setTimeout(() => {
-    if (on) openStrip()
-    else if (stripHeld()) stripOwed = true
+    if (stripHeld()) stripOwed = true
     else closeStrip()
-  }, on ? 60 : 240)
+  }, 240)
 }
 // whatever held the strip open has let go: fold it if the pointer is already out
-function settleStrip(){ if (stripOut && !stripHeld() && !pointerInRail) stripSoon(false) }
+function settleStrip(){ if (stripOut && !stripHeld() && !pointerInRail) foldSoon() }
 
 /* ── managing folders: create, rename, delete ───────────────────────────────
    The host owns the list (~/.oneterm/folders.json). Each of these posts, then
@@ -1440,16 +1445,12 @@ addEventListener('blur', closeFolderMenu); addEventListener('resize', closeFolde
 addEventListener('scroll', closeFolderMenu, true)
 {
   const rail = $('rail')
-  $('strip').addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') stripSoon(true) })
+  // The one way in. On a folder chip the same double-click means "rename" once the strip is open
+  // (that handler runs first, on the chip, and returns early while folded), so the first double-click
+  // opens it and the next one renames.
+  $('strip').addEventListener('dblclick', () => { if (!stripOut) openStrip() })
   rail.addEventListener('pointerenter', () => { pointerInRail = true; clearTimeout(stripTimer) })
-  rail.addEventListener('pointerleave', () => { pointerInRail = false; if (stripOut || stripTimer) stripSoon(false) })
-  // Hover does not fire while a press is held, so a drag opens it from the pointer's x. Only a drag
-  // that has really started and is heading left: a group's line sits at x 32-42, inside the zone, and
-  // pressing it must not open the strip (that turned every group move into filing).
-  addEventListener('pointermove', e => {
-    if (!drag || stripOut || e.clientX >= 44) return
-    if (drag.kind === 'folder' || (drag.moved && e.clientX < drag.startX - 6)) openStrip()
-  }, true)
+  rail.addEventListener('pointerleave', () => { pointerInRail = false; if (stripOut) foldSoon() })
   // A drag ends in all of these; after it, the pointer may already be outside (and capture hides that)
   const released = () => setTimeout(() => { pointerInRail = rail.matches(':hover'); settleStrip() }, 0)
   addEventListener('pointerup', released, true); addEventListener('pointercancel', released, true)

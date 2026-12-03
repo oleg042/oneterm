@@ -28,6 +28,19 @@ The New row is a plus over the same quiet line. Geometry, dots and motion are as
 **Hairline is the one we kept.** The Tile look is saved to swap back: snippets in
 `plan/tab-folders-tile-icons.md` and an apply-able patch, `plan/tab-folders-tile-icons.patch`.
 
+**Superseded 2026-12-03 (opening): double-click only.** Oleg asked that the strip stop opening
+on hover. Wherever the sections below say it opens when the pointer enters it, or when a drag
+heads for the left edge, read this instead: **the strip opens only on a double-click** on it (a
+chip, or the empty part of the strip). Pointing at it, and dragging over it, never open it. A
+single click on a chip still selects that folder, and a tab or group dragged onto a *folded*
+chip still highlights it and files there (`chipAt` reads the strip's rect, whatever its width),
+and so does a folder chip being reordered. **Folding is unchanged**: 240ms after the pointer
+leaves the whole rail, deferred while a drag, a rename, the folder menu or a delete
+confirmation holds it. A folder chip's own double-click renames only once the strip is open, so
+on a folded strip the first double-click opens it and the next one renames. Things that need
+the open strip on purpose (New folder, Rename from the menu) still open it themselves. The
+60ms open timer, the pointer-x drag auto-open and `stripSoon` are gone.
+
 **Source of the behaviour:** lead-listing-app's sidebar folders. Read from the
 code that ships there (`src/components/sidebar/FolderRail.tsx`, `FolderChip.tsx`,
 and the folder block of `src/components/Sidebar.tsx`), not from its 2026-07-10
