@@ -8,6 +8,26 @@ with the senior architect, and build it"), and it was given after that review.
 tests green). Where the build differs from what is written below, the "Calls I made"
 list at the end says so (items 17 to 21).
 
+**Superseded 2026-12-03 (visual layer only): the thin 32px strip.** After the build Oleg
+asked for a thinner rail and picked "Tile, thin 32" from a design pass. Wherever the
+sections below give the old geometry, read this instead: strip 32px folded and 148px open
+(was 44 / 168), rail 254px (was 266), the list stays 222px and is pushed 116px when the
+strip opens, chips 32px tall with a 6px radius and a 20px icon slot (was 40 / 8 / 28),
+chip dot 6px (was 7). Icons are a rounded tile: Main wears four dots, a folder wears its
+first letter (the old archive-box and outline-folder glyphs are gone). **There is no
+strip header any more** ("FOLDERS" and "New +" were removed): the "New folder" row is
+the last row of the open strip, after the last chip, and does not exist when folded.
+It is a sibling of `#chips`, not a child, because `paintStrip` deletes strangers from
+`#chips` and the drag math reads every child as a chip. **Motion:** only the yellow
+needs-you dot pulses; working (orange) and finished (green) are still, on chips and tabs.
+Behaviour, routes and the data model are unchanged. A Hairline variant (letter over a
+short line, no box) was built next; Oleg tried Tile first, then asked for Hairline, which is
+what the page wears now: no box, Main is an asterisk, a folder is its first letter (12.4px,
+weight 500) over a 9px line that is quiet (45%) until the folder is the one being viewed.
+The New row is a plus over the same quiet line. Geometry, dots and motion are as above.
+**Hairline is the one we kept.** The Tile look is saved to swap back: snippets in
+`plan/tab-folders-tile-icons.md` and an apply-able patch, `plan/tab-folders-tile-icons.patch`.
+
 **Source of the behaviour:** lead-listing-app's sidebar folders. Read from the
 code that ships there (`src/components/sidebar/FolderRail.tsx`, `FolderChip.tsx`,
 and the folder block of `src/components/Sidebar.tsx`), not from its 2026-07-10

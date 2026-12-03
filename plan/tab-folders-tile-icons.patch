@@ -1,0 +1,36 @@
+--- a/public/index.html
++++ b/public/index.html
+@@ -128,8 +128,6 @@
+   transition:background var(--sp) var(--ease),opacity var(--sp) var(--ease)}
+ #rail.out .chip{justify-content:flex-start;gap:8px;padding:0 6px}
+ .chip.on{color:var(--accent)}
+-.chip .hl{opacity:.45;transition:opacity var(--sp) var(--ease)}
+-.chip.on .hl{opacity:1}
+ .chip .ci{flex:none;position:relative;width:20px;height:20px;display:flex;align-items:center;justify-content:center}
+ .chip .cn{display:none;flex:1;min-width:0;font-size:13px;line-height:1.2;word-break:break-word;overflow:hidden;
+   -webkit-box-orient:vertical;-webkit-line-clamp:2}
+@@ -586,7 +584,7 @@
+   <div class="railbody">
+     <nav id="strip" aria-label="Folders">
+       <div class="sc" id="chips"></div>
+-      <button class="snew" id="newFolderBtn" type="button"><span class="sni"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4.5V11.5M6.5 8H13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M5.5 18.25H14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".45"/></svg></span><span class="snn">New folder</span></button>
++      <button class="snew" id="newFolderBtn" type="button"><span class="sni"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="0.75" y="0.75" width="18.5" height="18.5" rx="5.5" stroke="currentColor" stroke-width="1.5" pathLength="60" stroke-dasharray="3 3"/><path d="M10 6.5v7M6.5 10h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span><span class="snn">New folder</span></button>
+       <div class="eband top" id="edgeTop" hidden><i class="cdot"></i></div><div class="eband bot" id="edgeBot" hidden><i class="cdot"></i></div>
+     </nav>
+     <div class="slist" id="slist"></div>
+@@ -1204,11 +1202,10 @@
+    shows and never the open tab. Built from the folder list, never from a tab's
+    state, so opening and folding it only toggles a class — no rebuild, which is
+    how a press on a chip can never be swapped out from under the pointer. */
+-// Hairline: no box. A folder is its first letter over a short line (the line is quiet until the folder
+-// is the one you are viewing); Main is an asterisk, "everything", over the same line.
+-const HLINE = '<path class="hl" d="M5.5 18.25H14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>'
+-const ICON_MAIN = '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3.25V12.75M5.89 5.63L14.11 10.37M5.89 10.37L14.11 5.63" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' + HLINE + '</svg>'
+-const ICON_FOLDER = '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><text x="10" y="12.9" text-anchor="middle" font-size="12.4" font-weight="500" fill="currentColor" font-family="inherit"></text>' + HLINE + '</svg>'
++const TILE = '<rect x="0.75" y="0.75" width="18.5" height="18.5" rx="5.5" stroke="currentColor" stroke-width="1.5"/>'
++// Main is the tile with a 2x2 grid of dots ("everything"); a folder is the tile with its first letter.
++const ICON_MAIN = '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">' + TILE + '<circle cx="7" cy="7" r="1.6" fill="currentColor"/><circle cx="13" cy="7" r="1.6" fill="currentColor"/><circle cx="7" cy="13" r="1.6" fill="currentColor"/><circle cx="13" cy="13" r="1.6" fill="currentColor"/></svg>'
++const ICON_FOLDER = '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">' + TILE + '<text x="10" y="14.1" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor" font-family="inherit"></text></svg>'
+ const chipLetter = name => (Array.from(name.trim())[0] || '?').toUpperCase()
+ const cnEl = () => { const e = document.createElement('span'); e.className = 'cn'; return e }
+ function chipEl(id, name, counts){

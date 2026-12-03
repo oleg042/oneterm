@@ -84,46 +84,54 @@ body.norail aside{display:none}
 .slist::-webkit-scrollbar-track{background:transparent}
 
 /* ── folders: a strip beside the list, copied from lead-listing's sidebar ─────
-   The rail is a fixed 266px: a 44px strip of folder chips and the 222px list it
-   always had. Hovering the strip slides it out to 168px and pushes the list 124px
+   The rail is a fixed 254px: a 32px strip of folder chips and the 222px list it
+   always had. Hovering the strip slides it out to 148px and pushes the list 116px
    right, OVER the terminal's left edge (a flyout) — the rail's own box never
    changes, so the terminal never re-fits. That is why the strip and the list are
    two absolute layers and why `left` and `width` move, not the rail: the layout
    item's width is the thing the comment above `aside` says must not animate.
    The `aside` rule is shared with the docs pane (<aside class="doc">), so all of
    this is scoped to #rail. */
-#rail{flex:0 0 266px;position:relative;z-index:1;overflow:visible}
+#rail{flex:0 0 254px;position:relative;z-index:1;overflow:visible}
 .stack{position:relative;z-index:0}        /* xterm's own layers (z 5–10) stay under the flyout */
 .railbody{position:relative;flex:1 1 0;min-height:0}
-/* padding-top = the strip's 34px header + the chip column's 8px, so the first tab
-   row starts level with the first chip (it was 2px before the strip existed). */
-#rail .slist{position:absolute;top:0;bottom:0;left:44px;width:222px;background:var(--rail);padding-top:42px;
+/* padding-top = the chip column's 6px, so the first tab row starts level with the
+   first chip (it was 2px before the strip existed). */
+#rail .slist{position:absolute;top:0;bottom:0;left:32px;width:222px;background:var(--rail);padding-top:6px;
   transition:left 180ms cubic-bezier(.4,0,.2,1)}
-#rail.out .slist{left:168px;box-shadow:var(--flyout)}
-#strip{position:absolute;left:0;top:0;bottom:0;width:44px;z-index:3;display:flex;flex-direction:column;
+#rail.out .slist{left:148px;box-shadow:var(--flyout)}
+#strip{position:absolute;left:0;top:0;bottom:0;width:32px;z-index:3;display:flex;flex-direction:column;
   background:var(--rail);overflow:hidden;transition:width 180ms cubic-bezier(.4,0,.2,1)}
-#rail.out #strip{width:168px;box-shadow:var(--flyout)}
-/* Fixed height in both states, so the chips never jump when it opens. */
-.sh{flex:none;height:34px;display:flex;align-items:center;justify-content:center}
-#rail.out .sh{justify-content:space-between;padding:0 10px}
-.shl,.shn{display:none}
-#rail.out .shl,#rail.out .shn{display:inline-flex}
-.shl{font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
-.shn{align-items:center;gap:2px;font-size:12px;font-weight:500;color:var(--accent)}
-.shn i{font-style:normal;font-size:14px;line-height:1}
-.sc{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;padding:8px 6px;
-  display:flex;flex-direction:column;gap:4px;scrollbar-width:none}
+#rail.out #strip{width:148px;box-shadow:var(--flyout)}
+/* No header: the strip is chips and nothing else. #chips takes its own height, so the
+   "New folder" row sits right under the last chip, and once the column overflows #chips
+   shrinks and scrolls and the row stays pinned below it. */
+.sc{flex:0 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:6px 0 0;
+  display:flex;flex-direction:column;gap:2px;scrollbar-width:none}
+/* "New folder": there only while the strip is open (folded, a "+" tile would be one more thing
+   to look at). It lives outside #chips, which holds nothing but chips: paintStrip and the drag
+   code treat every child of it as a folder. Same 32px row and 20px slot as a chip, in the tile's
+   outline drawn dashed, and quiet until you point at it. */
+.snew{display:none;flex:none;align-items:center;gap:8px;height:32px;margin:2px 0 6px;padding:0 6px;
+  border-radius:6px;color:var(--faint);cursor:pointer;text-align:left;transition:color var(--sp) var(--ease)}
+#rail.out .snew{display:flex}
+.snew:hover,.snew:focus-visible{color:var(--accent)}
+.snew .sni{flex:none;width:20px;height:20px;display:flex;align-items:center;justify-content:center}
+.snew .snn{flex:1;min-width:0;font-size:13px;line-height:1.2;white-space:nowrap;animation:chipname 160ms var(--ease) both}
 .sc::-webkit-scrollbar{display:none}
-/* A chip is 40px tall collapsed and open, with a 28px icon slot that never
-   changes size: nothing shifts when the strip opens. Active is the accent on the
-   icon and the name and nothing else — no box, ring, fill or bar. */
-.chip{position:relative;flex:none;height:40px;display:flex;align-items:center;justify-content:center;
-  border-radius:8px;cursor:pointer;user-select:none;color:var(--faint);
+/* A chip is 32px tall collapsed and open and spans the strip's whole width (the whole
+   width takes a drop), with a 20px icon slot that never changes size: nothing shifts
+   when the strip opens. Active is the accent on the icon and the name and nothing
+   else — no box, ring, fill or bar. */
+.chip{position:relative;flex:none;height:32px;display:flex;align-items:center;justify-content:center;
+  border-radius:6px;cursor:pointer;user-select:none;color:var(--faint);
   transition:background var(--sp) var(--ease),opacity var(--sp) var(--ease)}
-#rail.out .chip{justify-content:flex-start;gap:8px;padding:0 8px}
+#rail.out .chip{justify-content:flex-start;gap:8px;padding:0 6px}
 .chip.on{color:var(--accent)}
-.chip .ci{flex:none;position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center}
-.chip .cn{display:none;flex:1;min-width:0;font-size:13px;line-height:1.25;word-break:break-word;overflow:hidden;
+.chip .hl{opacity:.45;transition:opacity var(--sp) var(--ease)}
+.chip.on .hl{opacity:1}
+.chip .ci{flex:none;position:relative;width:20px;height:20px;display:flex;align-items:center;justify-content:center}
+.chip .cn{display:none;flex:1;min-width:0;font-size:13px;line-height:1.2;word-break:break-word;overflow:hidden;
   -webkit-box-orient:vertical;-webkit-line-clamp:2}
 #rail.out .chip .cn{display:-webkit-box;animation:chipname 160ms var(--ease) both}
 @keyframes chipname{from{opacity:0}to{opacity:1}}
@@ -141,22 +149,23 @@ body.folder-dragging .chip{user-select:none;cursor:grabbing}
 .dghost .gn{flex:none;font-size:11px;color:var(--faint)}
 .chip.cloned{position:fixed;left:0;top:0;z-index:40;pointer-events:none;transition:none;opacity:.95;
   background:var(--raise);box-shadow:0 8px 24px rgba(0,0,0,.28)}
-.chip.cloned.wide{justify-content:flex-start;gap:8px;padding:0 8px}   /* the strip was open when it was picked up */
+.chip.cloned.wide{justify-content:flex-start;gap:8px;padding:0 6px}   /* the strip was open when it was picked up */
 .chip.cloned.wide .cn{display:-webkit-box}
 .sess.drag-src.away,.grp.lifted.away{opacity:.35}
 .chip .rename{flex:1;min-width:0;width:auto;padding:3px 6px}
-/* The status dot: the tab dot's own three states and motion, at the icon slot's
-   top-right, with a 2px ring in the rail's colour so it reads as cut out of the
-   glyph. Idle draws nothing. Ranking is needs-you > working > finished. */
-.cdot{position:absolute;width:7px;height:7px;border-radius:99px;pointer-events:none;
-  box-shadow:0 0 0 2px var(--rail);
+/* The status dot: the tab dot's own three states, at the icon slot's top-right, with a
+   1.5px ring in the rail's colour so it reads as cut out of the glyph. Idle draws
+   nothing. Ranking is needs-you > working > finished. Only needs-you moves; working
+   and finished are still. */
+.cdot{position:absolute;width:6px;height:6px;border-radius:99px;pointer-events:none;
+  box-shadow:0 0 0 1.5px var(--rail);
   transition:background var(--sp) var(--ease);
   animation:cdotin 160ms var(--ease) both}
-.ci .cdot{top:-1px;right:-2px}
-.cdot.busy{background:var(--accent);animation:cdotin 160ms var(--ease) both,breathe 2.2s 160ms ease-in-out infinite}
+.ci .cdot{top:-1.5px;right:-2px}
+.cdot.busy{background:var(--accent)}
 .cdot.done{background:var(--ok)}
 .cdot.wait{background:var(--warn);animation:cdotin 160ms var(--ease) both,pulseDot 1.4s 160ms ease-in-out infinite}
-/* the same two pinging rings as a tab's dot, a little shorter so they stay inside the 44px strip */
+/* the same two pinging rings as a tab's dot, a little shorter so they stay inside the 32px strip */
 .cdot.wait::before,.cdot.wait::after{content:'';position:absolute;inset:-1.5px;border-radius:99px;
   border:1.5px solid var(--warn);animation:cping 1.8s ease-out infinite}
 .cdot.wait::after{animation-delay:.9s}
@@ -168,9 +177,10 @@ body.folder-dragging .chip{user-select:none;cursor:grabbing}
    that chip's dot; the fade is the usual "there is more past here". */
 .eband{position:absolute;left:0;right:0;height:20px;z-index:2;pointer-events:none}
 .eband[hidden]{display:none}
-.eband.top{top:34px;background:linear-gradient(var(--rail) 35%,transparent)}
+.eband.top{top:0;background:linear-gradient(var(--rail) 35%,transparent)}
 .eband.bot{bottom:0;background:linear-gradient(transparent,var(--rail) 65%)}
-.eband .cdot{left:18.5px}
+#rail.out .eband.bot{bottom:40px}   /* above the "New folder" row (2 + 32 + 6), which only exists while open */
+.eband .cdot{left:13px}
 .eband.top .cdot{top:5px}
 .eband.bot .cdot{bottom:5px}
 .fmenu{position:fixed;z-index:30;min-width:140px;padding:4px;background:var(--sink);
@@ -210,21 +220,20 @@ body.folder-dragging .chip{user-select:none;cursor:grabbing}
 .sess.on::before{content:'';position:absolute;left:0;top:9px;bottom:9px;width:2px;
   background:var(--accent);border-radius:2px}
 /* idle    — hollow ring: present, doing nothing
-   working — filled dot, slow breath
+   working — filled dot, deliberately still
    done    — solid green, deliberately still
-   needs you — amber, with rings pinging outward so it reads from a distance */
+   needs you — amber, with rings pinging outward so it reads from a distance:
+               the only dot that moves */
 .sess .d{flex:none;position:relative;width:7px;height:7px;border-radius:99px;margin-top:5px;
   background:transparent;border:1.5px solid var(--faint);box-sizing:border-box;
   transition:background var(--sp) var(--ease),border-color var(--sp) var(--ease)}
-.sess .d.busy{background:var(--accent);border-color:var(--accent);
-  animation:breathe 2.2s ease-in-out infinite}
+.sess .d.busy{background:var(--accent);border-color:var(--accent);animation:none}
 .sess .d.done{background:var(--ok);border-color:var(--ok);animation:none}
 .sess .d.wait{background:var(--warn);border-color:var(--warn);animation:pulseDot 1.4s ease-in-out infinite}
 /* two rings, offset in time, expanding and fading — a radar ping */
 .sess .d.wait::before,.sess .d.wait::after{content:'';position:absolute;inset:-1.5px;
   border-radius:99px;border:1.5px solid var(--warn);animation:ping 1.8s ease-out infinite}
 .sess .d.wait::after{animation-delay:.9s}
-@keyframes breathe{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.78)}}
 @keyframes pulseDot{0%,100%{opacity:1}50%{opacity:.6}}
 @keyframes ping{0%{transform:scale(1);opacity:.75}80%,100%{transform:scale(3.2);opacity:0}}
 /* :not(.on) so the amber wash never overwrites "you are here" — this rule sits
@@ -566,8 +575,8 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
   <div class="brand">one<b>term</b></div>
   <div class="railbody">
     <nav id="strip" aria-label="Folders">
-      <div class="sh"><span class="shl">Folders</span><button class="shn" id="newFolderBtn" type="button" title="New folder">New <i>+</i></button></div>
       <div class="sc" id="chips"></div>
+      <button class="snew" id="newFolderBtn" type="button"><span class="sni"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4.5V11.5M6.5 8H13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M5.5 18.25H14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".45"/></svg></span><span class="snn">New folder</span></button>
       <div class="eband top" id="edgeTop" hidden><i class="cdot"></i></div><div class="eband bot" id="edgeBot" hidden><i class="cdot"></i></div>
     </nav>
     <div class="slist" id="slist"></div>
@@ -1178,13 +1187,16 @@ function fallbackAfter(goneId){
 const mergeOrder = visIds => F ? (F.spliceVisibleOrder(sessions, visIds) ?? sessions.map(s => s.id)) : visIds
 
 /* ── the folder strip ───────────────────────────────────────────────────────
-   A chip is Main (an archive glyph) or a folder (an outline folder with its
-   first letter inside). Clicking one is BROWSING: it changes what the list
+   A chip is Main (an asterisk) or a folder (its first letter), each over a
+   short line. Clicking one is BROWSING: it changes what the list
    shows and never the open tab. Built from the folder list, never from a tab's
    state, so opening and folding it only toggles a class — no rebuild, which is
    how a press on a chip can never be swapped out from under the pointer. */
-const ICON_MAIN = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/></svg>'
-const ICON_FOLDER = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 6.75A1.75 1.75 0 0 1 4.75 5h3.9c.46 0 .9.18 1.23.51L11 6.75h8.25A1.75 1.75 0 0 1 21 8.5v8.75A1.75 1.75 0 0 1 19.25 19H4.75A1.75 1.75 0 0 1 3 17.25V6.75Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><text x="12" y="15.6" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" font-family="inherit"></text></svg>'
+// Hairline: no box. A folder is its first letter over a short line (the line is quiet until the folder
+// is the one you are viewing); Main is an asterisk, "everything", over the same line.
+const HLINE = '<path class="hl" d="M5.5 18.25H14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>'
+const ICON_MAIN = '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3.25V12.75M5.89 5.63L14.11 10.37M5.89 10.37L14.11 5.63" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' + HLINE + '</svg>'
+const ICON_FOLDER = '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><text x="10" y="12.9" text-anchor="middle" font-size="12.4" font-weight="500" fill="currentColor" font-family="inherit"></text>' + HLINE + '</svg>'
 const chipLetter = name => (Array.from(name.trim())[0] || '?').toUpperCase()
 const cnEl = () => { const e = document.createElement('span'); e.className = 'cn'; return e }
 function chipEl(id, name, counts){
@@ -1420,10 +1432,10 @@ addEventListener('scroll', closeFolderMenu, true)
   rail.addEventListener('pointerenter', () => { pointerInRail = true; clearTimeout(stripTimer) })
   rail.addEventListener('pointerleave', () => { pointerInRail = false; if (stripOut || stripTimer) stripSoon(false) })
   // Hover does not fire while a press is held, so a drag opens it from the pointer's x. Only a drag
-  // that has really started and is heading left: a group's line sits at x 44-54, inside the zone, and
+  // that has really started and is heading left: a group's line sits at x 32-42, inside the zone, and
   // pressing it must not open the strip (that turned every group move into filing).
   addEventListener('pointermove', e => {
-    if (!drag || stripOut || e.clientX >= 56) return
+    if (!drag || stripOut || e.clientX >= 44) return
     if (drag.kind === 'folder' || (drag.moved && e.clientX < drag.startX - 6)) openStrip()
   }, true)
   // A drag ends in all of these; after it, the pointer may already be outside (and capture hides that)
