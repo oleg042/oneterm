@@ -91,6 +91,19 @@ if ! node "$DIR/test/groups.test.mjs" >/tmp/oneterm-groups.log 2>&1; then
 fi
 echo "  branch group tests pass ($(grep -c '✓' /tmp/oneterm-groups.log) checks)"
 
+# Folders decide which tabs a chip shows, where a filed tab lands and what the
+# registry file keeps. The page and the host import the same module, so one
+# wrong rule hides a tab or splits a group.
+for t in folders folderstore; do
+  if ! node "$DIR/test/$t.test.mjs" >/tmp/oneterm-$t.log 2>&1; then
+    echo
+    echo "✗ folder tests ($t) FAILED — NOT restarting."
+    sed 's/^/  /' /tmp/oneterm-$t.log | tail -25
+    exit 1
+  fi
+  echo "  folder tests ($t) pass ($(grep -c '✓' /tmp/oneterm-$t.log) checks)"
+done
+
 # The awake switch writes a sudoers rule. A rule that drifts from the commands
 # the host sends makes the switch ask for a password; a broader one is a hole.
 if ! node "$DIR/test/sleep.test.mjs" >/tmp/oneterm-sleep.log 2>&1; then

@@ -37,6 +37,10 @@ import { branchLabel, conversationIdFromTranscript, orderAfter, CONV_ID } from '
 // Which tabs are a group and where a drop lands. The page imports this same
 // file from /groups.mjs, so the host and the drag share one set of rules.
 import { validGroup, branchGroup } from './groups.mjs'
+// Folders: what a folder shows and where a filed tab lands (the page imports
+// this same file from /folders.mjs), and the file the folder list lives in.
+import { validFolder, folderOf, fileTabs, dissolveFolder, brokenGroups, addFolder, renameFolder, deleteFolder, moveFolder, cleanName } from './folders.mjs'
+import { createFolderStore } from './folderstore.mjs'
 // The awake switch: reading pmset, and the exact commands its sudoers rule allows.
 import { parseSleepDisabled, pmsetArgs, PMSET, sudoersRule, rootInstallCommand, osascriptArgs } from './sleep.mjs'
 import { userInfo } from 'node:os'
@@ -73,16 +77,17 @@ async function listSessions() {
   const fmt = ['#{session_name}', '#{session_created}', '#{session_attached}',
                '#{@oneterm_label}', '#{@oneterm_cwd}', '#{@oneterm_cmd}',
                '#{@oneterm_skip}', '#{@oneterm_order}', '#{@oneterm_group}',
-               '#{pane_current_path}', '#{pane_pid}', '#{alternate_on}'].join(D)
+               '#{pane_current_path}', '#{pane_pid}', '#{alternate_on}',
+               '#{@oneterm_folder}'].join(D)
   const out = await tmux(['list-sessions', '-F', fmt])
-  const FIELDS = 12
+  const FIELDS = 13
   return out.split('\n').filter(l => l.startsWith(PREFIX)).map(line => {
     const parts = line.split(D)
     // A row with the wrong field count means something injected the delimiter.
     // Drop it rather than render shifted fields as if they were real.
     if (parts.length !== FIELDS) { console.warn('[skip malformed row]', parts[0]); return null }
     const [name, created, attached, label, cwd, cmd, skip, order, group, livePath,
-           panePid, alt] = parts
+           panePid, alt, folder] = parts
     return { id: name.slice(PREFIX.length), name,
              created: Number(created) * 1000, attached: attached !== '0',
              label: label || name, cmd: cmd || 'shell',
@@ -91,6 +96,10 @@ async function listSessions() {
              // Exactly the minted shape or nothing: a hand-set or garbage
              // value is no group, never something the page has to guess at.
              group: validGroup(group) ? group : null,
+             // Same rule for the folder: the minted shape or nothing. Whether the
+             // folder STILL EXISTS is the page's and the routes' question
+             // (folderOf): a tab pointing at a deleted folder is simply in Main.
+             folder: validFolder(folder) ? folder : null,
              // THE path. A login shell can cd away from tmux's -c, so the
              // requested cwd is a wish and pane_current_path is the fact.
              // Showing the wish is how `rm -rf build/` hits the wrong tree.
@@ -382,11 +391,19 @@ async function sessionsCached() {
   if (gen === sessionGen) sessionCache = { at: Date.now(), data }
   return data
 }
+/* The folder list: a file, held in memory by the host and written through. It
+   is read once at start (see the listen call) and changes only inside a
+   layoutWrite, so a read behind `await layoutBusy` never sees half of one. The
+   path can be overridden so a test host never touches the real list. */
+const FOLDERS_FILE = process.env.ONETERM_FOLDERS_FILE || join(process.env.HOME, '.oneterm', 'folders.json')
+const folderStore = createFolderStore(FOLDERS_FILE)
+
 /* A layout change, at its start AND its end: a read that began before or
    during it is not cacheable. Only for what changes the layout — the status
    line's /agent-event fires every few seconds per busy tab, and counting it
    would leave hardly any read cacheable at all. */
-const LAYOUT_MUTATIONS = new Set(['/new', '/kill', '/rename', '/reorder', '/branch'])
+const LAYOUT_MUTATIONS = new Set(['/new', '/kill', '/rename', '/reorder', '/branch',
+                                  '/file', '/folder/new', '/folder/rename', '/folder/delete', '/folder/reorder'])
 function layoutChanged() { sessionGen++; sessionCache = { at: 0, data: null } }
 /* Layout writes run one at a time, and reads wait for the one in flight. */
 let layoutBusy = Promise.resolve()
@@ -673,7 +690,7 @@ async function readConversations() {
   return data
 }
 
-async function createSession({ id, cmd, cwd, cols, rows, skip, resume, fork, label }) {
+async function createSession({ id, cmd, cwd, cols, rows, skip, resume, fork, label, folder }) {
   const name = PREFIX + id
 /* What a dead TUI leaves behind.
  *
@@ -771,6 +788,9 @@ const TTY_RESET = "stty sane 2>/dev/null; printf '\\033[?1000l\\033[?1002l\\033[
   // shells have no such flag — never stamp a session with a badge that lies
   await tmux(['set-option', '-t', name, '@oneterm_skip',
               (skip && cmd === 'claude') ? '1' : '0'])
+  // '' / undefined is Main: no option at all. Callers run inside layoutWrite,
+  // so no poll sees the tab before it has its folder.
+  if (folder) await tmux(['set-option', '-t', name, '@oneterm_folder', folder])
   /* A new session belongs at the TOP of the rail.
    *
    * This used to be Date.now() % 100000 — a five-digit number sitting next to
@@ -1056,7 +1076,8 @@ const ALLOWED_ORIGINS = new Set([
   `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`, `http://[::1]:${PORT}`,
 ])
 const MUTATIONS = new Set(['/new', '/kill', '/rename', '/reorder', '/drop', '/clientlog',
-                           '/agent-event', '/branch', '/sleep/set', '/sleep/setup'])
+                           '/agent-event', '/branch', '/sleep/set', '/sleep/setup',
+                           '/file', '/folder/new', '/folder/rename', '/folder/delete', '/folder/reorder'])
 
 function guard(req, res) {
   if (!LOCAL_HOST.test(req.headers.host || '')) {
@@ -1084,7 +1105,16 @@ async function route(req, res) {
   }
 
   if (p === '/health')   return json(res, { ok: true, tmux: TMUX, pid: process.pid })
-  if (p === '/sessions') return json(res, await sessionsCached())
+  /* `?folders=1` asks for the folder list too, from the same read: a page that
+     fetched the two separately could see a new folder's first tab in Main for
+     one poll. The list is taken AFTER the sessions, so it is never older than
+     them — the only way the two can disagree is a folder deleted in between,
+     which puts its tabs in Main either way. Plain /sessions stays a bare array
+     for the pages already open. */
+  if (p === '/sessions') {
+    const data = await sessionsCached()
+    return json(res, url.searchParams.get('folders') === '1' ? { sessions: data, folders: folderStore.get() } : data)
+  }
   if (p === '/skills')   return json(res, await skillIndex())
   if (p === '/projects') return json(res, await readProjects())
   if (p === '/conversations') return json(res, await readConversations())
@@ -1210,6 +1240,98 @@ async function route(req, res) {
       return res.end(JSON.stringify({ error: String(e.message) }))
     }
   }
+  /* ── folders ───────────────────────────────────────────────────────────────
+     The list is a file (folderStore); a tab's folder is its @oneterm_folder.
+     Every change runs inside layoutWrite, so a read never sees half of one. */
+  if (p === '/folder/new') {
+    const name = url.searchParams.get('name') ?? ''
+    if (!cleanName(name)) return json(res, { error: 'bad_name' }, 400)
+    const made = await layoutWrite(async () => {
+      const m = addFolder(folderStore.get(), name)
+      if (m) await folderStore.save(m.folders)
+      return m
+    })
+    return made ? json(res, { id: made.id }) : json(res, { error: 'too_many' }, 409)
+  }
+  if (p === '/folder/rename') {
+    const id = url.searchParams.get('id') ?? '', name = url.searchParams.get('name') ?? ''
+    if (!validFolder(id)) return json(res, { error: 'bad_folder' }, 400)
+    if (!cleanName(name)) return json(res, { error: 'bad_name' }, 400)
+    const done = await layoutWrite(async () => {
+      const next = renameFolder(folderStore.get(), id, name)
+      if (next) await folderStore.save(next)
+      return !!next
+    })
+    return done ? json(res, { ok: true }) : json(res, { error: 'no_such_folder' }, 404)
+  }
+  if (p === '/folder/delete') {
+    const id = url.searchParams.get('id') ?? ''
+    if (!validFolder(id)) return json(res, { error: 'bad_folder' }, 400)
+    /* Its tabs go back to Main in the same step the folder goes — never a
+       window where they point at nothing, and never a tab closed. They go as
+       one block (dissolveFolder), so a group that was a run inside the folder
+       is still a run in Main, however the folder's tabs were spread through
+       the one global order. */
+    await layoutWrite(async () => {
+      const reg = folderStore.get()
+      if (!reg.some(f => f.id === id)) return
+      const list = await listSessions()
+      const r = dissolveFolder(list, reg, id)
+      if (r) {
+        await writeOrder(r.ids)
+        const by = new Map(list.map(s => [s.id, s]))
+        for (let i = 0; i < r.ids.length; i++) {
+          const s = by.get(r.ids[i])
+          if ((s.group ?? '') !== r.groups[i])
+            await tmux(r.groups[i] ? ['set-option', '-t', PREFIX + s.id, '@oneterm_group', r.groups[i]]
+                                   : ['set-option', '-u', '-t', PREFIX + s.id, '@oneterm_group'])
+          if (s.folder === id) await tmux(['set-option', '-u', '-t', PREFIX + s.id, '@oneterm_folder'])
+        }
+      }
+      await folderStore.save(deleteFolder(reg, id))
+    })
+    return json(res, { ok: true })
+  }
+  if (p === '/folder/reorder') {
+    const id = url.searchParams.get('id') ?? '', before = url.searchParams.get('before') || null
+    if (!validFolder(id) || (before !== null && !validFolder(before))) return json(res, { error: 'bad_folder' }, 400)
+    const done = await layoutWrite(async () => {
+      const next = moveFolder(folderStore.get(), id, before)
+      if (next) await folderStore.save(next)
+      return !!next
+    })
+    return done ? json(res, { ok: true }) : json(res, { error: 'no_such_folder' }, 404)
+  }
+  /* Filing: move tabs into a folder ('' = Main). Its OWN route, not a field on
+     /reorder: a window working from a list 1.5s old that sent every tab's folder
+     would undo another window's move. This names only the tabs moved, and the
+     result is worked out HERE, on the state as it is now, by the same function
+     the page painted its guess with. */
+  if (p === '/file') {
+    const ids = (url.searchParams.get('ids') || '').split(',').filter(Boolean)
+    const folder = url.searchParams.get('folder') ?? ''
+    if (folder !== '' && !validFolder(folder)) return json(res, { error: 'bad_folder' }, 400)
+    if (!ids.length) return json(res, { error: 'bad_ids' }, 400)
+    const out = await layoutWrite(async () => {
+      const list = await listSessions()
+      if (!ids.every(id => list.some(s => s.id === id))) return { error: 'no_such_tab' }
+      const r = fileTabs(list, folderStore.get(), ids, folder)
+      if (!r) return { ok: true, changed: false }
+      await writeOrder(r.ids)
+      const by = new Map(list.map(s => [s.id, s]))
+      for (let i = 0; i < r.ids.length; i++) {
+        const s = by.get(r.ids[i]), moved = ids.includes(s.id)
+        if ((s.group ?? '') !== r.groups[i])
+          await tmux(r.groups[i] ? ['set-option', '-t', PREFIX + s.id, '@oneterm_group', r.groups[i]]
+                                 : ['set-option', '-u', '-t', PREFIX + s.id, '@oneterm_group'])
+        if (moved && (s.folder ?? '') !== r.folder)
+          await tmux(r.folder ? ['set-option', '-t', PREFIX + s.id, '@oneterm_folder', r.folder]
+                              : ['set-option', '-u', '-t', PREFIX + s.id, '@oneterm_folder'])
+      }
+      return { ok: true, changed: true }
+    })
+    return out.error ? json(res, out, 409) : json(res, out)
+  }
   if (p === '/reorder') {
     const ids = (url.searchParams.get('ids') || '').split(',').filter(Boolean)
     /* Groups ride along as a list parallel to ids, '' for none. WITHOUT the
@@ -1231,6 +1353,13 @@ async function route(req, res) {
           ? ['set-option', '-t', PREFIX + ids[i], '@oneterm_group', groups[i]]
           : ['set-option', '-u', '-t', PREFIX + ids[i], '@oneterm_group'])
       }
+      /* The page sends the list it last saw. If another window filed a tab since,
+         that list can split a group in the folder it went to. Whatever the page
+         meant, the host never leaves a group that breaks the rule: it dissolves. */
+      const now = await listSessions()
+      const bad = brokenGroups(now, folderStore.get())
+      if (bad.size) for (const s of now)
+        if (bad.has(s.group)) await tmux(['set-option', '-u', '-t', PREFIX + s.id, '@oneterm_group'])
     })
     return json(res, { ok: true })
   }
@@ -1271,9 +1400,16 @@ async function route(req, res) {
       res.writeHead(400, {'content-type':'application/json'})
       return res.end(JSON.stringify({ error: 'bad_resume_id' }))
     }
-    await createSession({ id, cmd: q.get('cmd') || 'shell',
+    /* The folder the tab opens in (the page sends the one it is viewing). None
+       is Main, as is a well-formed id that no longer exists; a malformed one is
+       refused BEFORE anything is created. */
+    const wantFolder = q.get('folder') ?? ''
+    if (wantFolder !== '' && !validFolder(wantFolder)) return json(res, { error: 'bad_folder' }, 400)
+    // Inside layoutWrite, so a poll cannot see the tab a moment before its folder.
+    await layoutWrite(() => createSession({ id, cmd: q.get('cmd') || 'shell',
       cwd: q.get('cwd') || HOME, cols: Number(q.get('cols')), rows: Number(q.get('rows')),
-      skip: q.get('skip') === '1', resume })
+      skip: q.get('skip') === '1', resume,
+      folder: folderOf({ folder: wantFolder }, folderStore.get()) }))
     return json(res, { id })
   }
 
@@ -1377,20 +1513,33 @@ async function route(req, res) {
        wrong conversation. */
     const forkPoint = source ? await lastMessageUuid(source) : null
     const id = 's' + Date.now().toString(36)
-    await createSession({ id, cmd: parent.cmd, cwd,
-      cols: Number(q.get('cols')), rows: Number(q.get('rows')),
-      skip: parent.skip, resume, fork: true,
-      label: branchLabel(parent.label, list.map(s => s.label)) })
-    // What it was forked from, and where, for the day someone branches it
-    // before typing.
-    if (source) await tmux(['set-option', '-t', PREFIX + id, '@oneterm_fork_of', source])
-    if (forkPoint) await tmux(['set-option', '-t', PREFIX + id, '@oneterm_fork_at', forkPoint])
+    // One layoutWrite for the whole birth, so no poll sees the branch on top of
+    // the rail, or in Main, before it is under its parent in the parent's folder.
     await layoutWrite(async () => {
+      /* Read again, under the lock: everything above took a while (transcripts), and
+         the parent may have been filed into another folder or regrouped since. */
+      const list = await listSessions()
+      const reg = folderStore.get(), here = list.find(s => s.id === parent.id) ?? parent
+      const folder = folderOf(here, reg)
+      await createSession({ id, cmd: parent.cmd, cwd,
+        cols: Number(q.get('cols')), rows: Number(q.get('rows')),
+        skip: parent.skip, resume, fork: true,
+        // …and in the parent's folder
+        folder,
+        label: branchLabel(parent.label, list.map(s => s.label)) })
+      // What it was forked from, and where, for the day someone branches it
+      // before typing.
+      if (source) await tmux(['set-option', '-t', PREFIX + id, '@oneterm_fork_of', source])
+      if (forkPoint) await tmux(['set-option', '-t', PREFIX + id, '@oneterm_fork_at', forkPoint])
       // createSession put it on top; a branch belongs under the tab it came from.
       await writeOrder(orderAfter(list.map(s => s.id), parent.id, id))
       /* …and in its group: the parent's, or a new one they share. Placed
-         directly under the parent, so the group stays one contiguous run. */
-      const { group, parentNeedsIt } = branchGroup(parent, list)
+         directly under the parent, so the group stays one contiguous run.
+         Judged among the parent's FOLDER's tabs only: a group is a run in
+         that folder's list, and a tab of another folder sitting between two
+         members in the whole list would otherwise make the parent look like a
+         run of one and pull it out of its group. */
+      const { group, parentNeedsIt } = branchGroup(here, list.filter(s => folderOf(s, reg) === folder))
       await tmux(['set-option', '-t', PREFIX + id, '@oneterm_group', group])
       if (parentNeedsIt) await tmux(['set-option', '-t', PREFIX + parent.id, '@oneterm_group', group])
     })
@@ -1403,6 +1552,7 @@ async function route(req, res) {
      the same rules. Served as JavaScript or the browser refuses the module. */
   const file = VENDOR[p] ? join(ROOT, 'node_modules', VENDOR[p])
              : p === '/groups.mjs' ? join(ROOT, 'groups.mjs')
+             : p === '/folders.mjs' ? join(ROOT, 'folders.mjs')
              : join(ROOT, 'public', (p === '/' ? 'index.html' : p).replace(/^\/+/, ''))
   try {
     const body = await readFile(file)
@@ -1574,6 +1724,7 @@ async function stampServerDefaults() {
   await tmux(['set-option', '-s', 'set-clipboard', 'external'])
 }
 
+await folderStore.load()
 server.listen(PORT, '127.0.0.1', async () => {
   await stampServerDefaults()
   await loadHookState()

@@ -40,6 +40,12 @@ jobs:
       - name: branch groups (rail groups, drop rules, colours)
         run: node test/groups.test.mjs
 
+      - name: folders (what a chip shows, where a filed tab lands)
+        run: node test/folders.test.mjs
+
+      - name: folder registry file
+        run: node test/folderstore.test.mjs
+
       # sleep.test.mjs, clipboard.test.mjs and fallback-shell.test.sh are gated
       # in bin/reload.sh instead: they need macOS (visudo, osacompile) or tmux
       # with a compiled node-pty, which this runner installs with scripts off.

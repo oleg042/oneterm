@@ -40,6 +40,7 @@
      the percentage; only the lightness is a theme decision, so the same ramp
      stays legible on paper and on ink. */
   --ctx-l:40%;
+  --flyout:6px 0 20px -6px rgba(28,26,23,.22);   /* the folder strip while it is out; lead-listing's own is dark-only */
   --r:4px; --ease:cubic-bezier(.22,.61,.36,1); --sp:180ms;
   --ui:'Zen Kaku Gothic New',system-ui,-apple-system,sans-serif;
   --mono:'JetBrains Mono','Apple Symbols',monospace;
@@ -51,6 +52,7 @@ html[data-theme="dark"]{
   --accent:#E0703A; --accent-soft:rgba(224,112,58,.13);
   --ok:#7BA57B; --warn:#D9AE55; --err:#D1705C;
   --ctx-l:56%;
+  --flyout:6px 0 24px rgba(0,0,0,.35);
 }
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -80,6 +82,112 @@ body.norail aside{display:none}
 .slist::-webkit-scrollbar{width:6px}
 .slist::-webkit-scrollbar-thumb{background:var(--line2);border-radius:9px}
 .slist::-webkit-scrollbar-track{background:transparent}
+
+/* ── folders: a strip beside the list, copied from lead-listing's sidebar ─────
+   The rail is a fixed 266px: a 44px strip of folder chips and the 222px list it
+   always had. Hovering the strip slides it out to 168px and pushes the list 124px
+   right, OVER the terminal's left edge (a flyout) — the rail's own box never
+   changes, so the terminal never re-fits. That is why the strip and the list are
+   two absolute layers and why `left` and `width` move, not the rail: the layout
+   item's width is the thing the comment above `aside` says must not animate.
+   The `aside` rule is shared with the docs pane (<aside class="doc">), so all of
+   this is scoped to #rail. */
+#rail{flex:0 0 266px;position:relative;z-index:1;overflow:visible}
+.stack{position:relative;z-index:0}        /* xterm's own layers (z 5–10) stay under the flyout */
+.railbody{position:relative;flex:1 1 0;min-height:0}
+/* padding-top = the strip's 34px header + the chip column's 8px, so the first tab
+   row starts level with the first chip (it was 2px before the strip existed). */
+#rail .slist{position:absolute;top:0;bottom:0;left:44px;width:222px;background:var(--rail);padding-top:42px;
+  transition:left 180ms cubic-bezier(.4,0,.2,1)}
+#rail.out .slist{left:168px;box-shadow:var(--flyout)}
+#strip{position:absolute;left:0;top:0;bottom:0;width:44px;z-index:3;display:flex;flex-direction:column;
+  background:var(--rail);overflow:hidden;transition:width 180ms cubic-bezier(.4,0,.2,1)}
+#rail.out #strip{width:168px;box-shadow:var(--flyout)}
+/* Fixed height in both states, so the chips never jump when it opens. */
+.sh{flex:none;height:34px;display:flex;align-items:center;justify-content:center}
+#rail.out .sh{justify-content:space-between;padding:0 10px}
+.shl,.shn{display:none}
+#rail.out .shl,#rail.out .shn{display:inline-flex}
+.shl{font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.shn{align-items:center;gap:2px;font-size:12px;font-weight:500;color:var(--accent)}
+.shn i{font-style:normal;font-size:14px;line-height:1}
+.sc{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;padding:8px 6px;
+  display:flex;flex-direction:column;gap:4px;scrollbar-width:none}
+.sc::-webkit-scrollbar{display:none}
+/* A chip is 40px tall collapsed and open, with a 28px icon slot that never
+   changes size: nothing shifts when the strip opens. Active is the accent on the
+   icon and the name and nothing else — no box, ring, fill or bar. */
+.chip{position:relative;flex:none;height:40px;display:flex;align-items:center;justify-content:center;
+  border-radius:8px;cursor:pointer;user-select:none;color:var(--faint);
+  transition:background var(--sp) var(--ease),opacity var(--sp) var(--ease)}
+#rail.out .chip{justify-content:flex-start;gap:8px;padding:0 8px}
+.chip.on{color:var(--accent)}
+.chip .ci{flex:none;position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center}
+.chip .cn{display:none;flex:1;min-width:0;font-size:13px;line-height:1.25;word-break:break-word;overflow:hidden;
+  -webkit-box-orient:vertical;-webkit-line-clamp:2}
+#rail.out .chip .cn{display:-webkit-box;animation:chipname 160ms var(--ease) both}
+@keyframes chipname{from{opacity:0}to{opacity:1}}
+.chip.over{background:color-mix(in srgb,var(--accent) 12%,transparent)}   /* a tab dragged over it */
+.chip.src{opacity:.4}                                                     /* the chip being dragged */
+.chip{transition:background var(--sp) var(--ease),opacity var(--sp) var(--ease),transform 190ms cubic-bezier(.2,.6,.35,1)}
+body.folder-dragging{cursor:grabbing}
+body.folder-dragging .chip{user-select:none;cursor:grabbing}
+/* What follows the pointer. The list clips what leaves it, so over the strip a tab or group in hand
+   is this card, and the row it came from stays where it was, dimmed. A chip in hand is its own clone. */
+.dghost{position:fixed;left:0;top:0;z-index:40;pointer-events:none;display:flex;align-items:center;gap:8px;
+  max-width:210px;padding:7px 11px;border-radius:8px;background:var(--raise);color:var(--ink);font-size:13px;
+  box-shadow:0 8px 24px rgba(0,0,0,.28),0 0 0 1px color-mix(in srgb,var(--faint) 35%,transparent)}
+.dghost .gt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dghost .gn{flex:none;font-size:11px;color:var(--faint)}
+.chip.cloned{position:fixed;left:0;top:0;z-index:40;pointer-events:none;transition:none;opacity:.95;
+  background:var(--raise);box-shadow:0 8px 24px rgba(0,0,0,.28)}
+.chip.cloned.wide{justify-content:flex-start;gap:8px;padding:0 8px}   /* the strip was open when it was picked up */
+.chip.cloned.wide .cn{display:-webkit-box}
+.sess.drag-src.away,.grp.lifted.away{opacity:.35}
+.chip .rename{flex:1;min-width:0;width:auto;padding:3px 6px}
+/* The status dot: the tab dot's own three states and motion, at the icon slot's
+   top-right, with a 2px ring in the rail's colour so it reads as cut out of the
+   glyph. Idle draws nothing. Ranking is needs-you > working > finished. */
+.cdot{position:absolute;width:7px;height:7px;border-radius:99px;pointer-events:none;
+  box-shadow:0 0 0 2px var(--rail);
+  transition:background var(--sp) var(--ease);
+  animation:cdotin 160ms var(--ease) both}
+.ci .cdot{top:-1px;right:-2px}
+.cdot.busy{background:var(--accent);animation:cdotin 160ms var(--ease) both,breathe 2.2s 160ms ease-in-out infinite}
+.cdot.done{background:var(--ok)}
+.cdot.wait{background:var(--warn);animation:cdotin 160ms var(--ease) both,pulseDot 1.4s 160ms ease-in-out infinite}
+/* the same two pinging rings as a tab's dot, a little shorter so they stay inside the 44px strip */
+.cdot.wait::before,.cdot.wait::after{content:'';position:absolute;inset:-1.5px;border-radius:99px;
+  border:1.5px solid var(--warn);animation:cping 1.8s ease-out infinite}
+.cdot.wait::after{animation-delay:.9s}
+@keyframes cdotin{from{transform:scale(0)}to{transform:scale(1)}}
+@keyframes cping{0%{transform:scale(1);opacity:.75}80%,100%{transform:scale(2.2);opacity:0}}
+@media (prefers-reduced-motion:reduce){.cdot,.cdot.busy,.cdot.wait{animation:none}.cdot.wait::before,.cdot.wait::after{display:none}}
+/* A chip with a state that has scrolled out of sight: its loudest state, in a soft band at the edge it
+   went out of. Centred on the icon column and clear of any chip's own corner, so it cannot be read as
+   that chip's dot; the fade is the usual "there is more past here". */
+.eband{position:absolute;left:0;right:0;height:20px;z-index:2;pointer-events:none}
+.eband[hidden]{display:none}
+.eband.top{top:34px;background:linear-gradient(var(--rail) 35%,transparent)}
+.eband.bot{bottom:0;background:linear-gradient(transparent,var(--rail) 65%)}
+.eband .cdot{left:18.5px}
+.eband.top .cdot{top:5px}
+.eband.bot .cdot{bottom:5px}
+.fmenu{position:fixed;z-index:30;min-width:140px;padding:4px;background:var(--sink);
+  border:1px solid var(--line2);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.22)}
+.fmenu button{display:block;width:100%;text-align:left;padding:7px 10px;border-radius:5px;font-size:13px;color:var(--ink)}
+.fmenu button:hover,.fmenu button:focus-visible{background:var(--raise);outline:none}
+.fmenu button.del{color:var(--err)}
+.fsure{width:min(400px,92vw);padding:18px}
+.fst{font-size:14px;font-weight:500;color:var(--ink);word-break:break-word}
+.fsb{margin-top:6px;font-size:13px;line-height:1.5;color:var(--muted)}
+.fsbtns{margin-top:16px;display:flex;justify-content:flex-end;gap:8px}
+.fsbtns button{padding:6px 14px;border-radius:var(--r);font-size:13px;color:var(--muted);
+  border:1px solid transparent;transition:background var(--sp) var(--ease),color var(--sp) var(--ease)}
+.fsbtns button:hover{background:var(--raise);color:var(--ink)}
+.fsbtns button.danger{color:var(--err);border-color:color-mix(in srgb,var(--err) 45%,transparent)}
+.fsbtns button.danger:hover{background:color-mix(in srgb,var(--err) 14%,transparent);color:var(--err)}
+.slist .hint{margin:auto;padding:0 14px;text-align:center;text-wrap:balance;font-size:12px;line-height:1.5;color:var(--faint)}
 
 .sess{position:relative;display:flex;align-items:baseline;gap:9px;width:100%;
   /* A flex child in a column defaults to shrinking, so past ~7 sessions the
@@ -454,9 +562,16 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
 </head>
 <body>
 
-<aside>
+<aside id="rail">
   <div class="brand">one<b>term</b></div>
-  <div class="slist" id="slist"></div>
+  <div class="railbody">
+    <nav id="strip" aria-label="Folders">
+      <div class="sh"><span class="shl">Folders</span><button class="shn" id="newFolderBtn" type="button" title="New folder">New <i>+</i></button></div>
+      <div class="sc" id="chips"></div>
+      <div class="eband top" id="edgeTop" hidden><i class="cdot"></i></div><div class="eband bot" id="edgeBot" hidden><i class="cdot"></i></div>
+    </nav>
+    <div class="slist" id="slist"></div>
+  </div>
   <div class="railfoot">
     <div class="meters" id="meters"></div>
     <button class="railbtn" id="newBtn"><i class="g">+</i><span>New session</span></button>
@@ -515,6 +630,17 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
     <div class="qwrap"><input class="q" id="pq" placeholder="Skills, projects, sessions&hellip;" autocomplete="off" spellcheck="false"/></div>
     <div class="rows" id="plist"></div>
     <div class="hintline" id="phints"></div>
+  </div>
+</div>
+
+<div class="scrim" id="foldersure">
+  <div class="sheet fsure" role="alertdialog" aria-modal="true" aria-labelledby="fsTitle" aria-describedby="fsBody">
+    <div class="fst" id="fsTitle"></div>
+    <div class="fsb" id="fsBody"></div>
+    <div class="fsbtns">
+      <button type="button" id="fsCancel">Cancel</button>
+      <button type="button" id="fsGo" class="danger">Delete folder</button>
+    </div>
   </div>
 </div>
 
@@ -630,6 +756,13 @@ document.fonts.ready.then(async () => {
 
 let sessions = [], active = localStorage.getItem('oneterm-active'), ws = null
 let retry = 0, retryTimer = null, wantId = null
+/* Folders (folders.mjs, loaded below like groups.mjs). `folders` is the host's
+   list, as of the last poll; `viewed` is the folder whose tabs the rail shows
+   ('' is Main — a tab in no folder). The terminal is NOT tied to it: you can
+   browse another folder while the open tab keeps running. `booted` is false
+   until startup has chosen the first tab and view, so an early poll cannot
+   pick a fallback tab before that decision is made. */
+let folders = [], viewed = '', booted = false
 let skills = [], projects = [], conversations = []
 /* Past Claude Code conversations from EVERY folder. Its own /resume is
    scoped to the directory you launched in, so resuming something from
@@ -722,8 +855,8 @@ function connect(id){
          land. Dropping each dead id as it is found means the hunt ends. */
       sessions = sessions.filter(s2 => s2.id !== id)
       await refresh()
-      const next = sessions.find(s2 => s2.id !== id)
-      if (next) switchTo(next.id)
+      const next = fallbackAfter(id)
+      if (next) switchTo(next, true)
       else { term.reset(); firstRun(); setConn(false, 'no session') }
       return
     }
@@ -1005,12 +1138,462 @@ function loadGroups(n = 0){
     })
 }
 const groupsReady = loadGroups()
+/* Folders load the same way and fail the same way: until /folders.mjs arrives
+   (or if it never does) F is null, `visible()` is every tab, and the rail is
+   exactly what it was before folders. */
+let F = null
+function loadFolders(n = 0){
+  return import('/folders.mjs' + (n ? '?retry=' + n : '')).then(m => { F = m; lastSig = ''; if (n) refresh() },
+    e => {
+      console.warn('[folders] unavailable, the rail shows every tab for now', e)
+      if (n < 6) setTimeout(() => loadFolders(n + 1), 5000 * (n + 1))
+    })
+}
+const foldersReady = loadFolders()
+/* The tabs the rail draws — and so the list every drag decision (groups.mjs)
+   is made on, since a group is a run in what you SEE. Hidden tabs stay in
+   `sessions`; a reorder sends the whole merged list (see mergeOrder). */
+const visible = () => F ? F.visibleTabs(sessions, folders, viewed) : sessions
+// null for a tab we do not have (yet): the caller must not read that as Main
+const tabFolder = id => { const s = sessions.find(x => x.id === id); return s ? (F ? F.folderOf(s, folders) : '') : null }
+function persistView(){
+  try { sessionStorage.setItem('oneterm-folder', viewed) } catch {}      // this window
+  try { localStorage.setItem('oneterm-active-folder', viewed) } catch {} // the next window
+}
+function setView(id){ if (id === viewed) return; viewed = id; persistView(); paintRail() }
+// Going TO a tab brings its folder with it: a jump, never a leave-you-lost
+function viewTab(id){ const f = tabFolder(id); if (f !== null && f !== viewed) setView(f) }
+/* The open tab is gone: the first other tab of the folder you are in, else the
+   first anywhere — and the view follows it, so the rail never shows a folder
+   the terminal is not in. One rule for the three places it happens. */
+function fallbackAfter(goneId){
+  const pick = F ? F.pickFallback(sessions, folders, viewed, goneId)
+                 : (sessions.find(s => s.id !== goneId) ? { id: sessions.find(s => s.id !== goneId).id, folder: '' } : null)
+  if (!pick) return null
+  if (pick.folder !== viewed) setView(pick.folder)
+  return pick.id
+}
+/* A reorder of the VISIBLE tabs, put back into the whole list: the host keeps
+   one global order, and the tabs of other folders never move. */
+const mergeOrder = visIds => F ? (F.spliceVisibleOrder(sessions, visIds) ?? sessions.map(s => s.id)) : visIds
+
+/* ── the folder strip ───────────────────────────────────────────────────────
+   A chip is Main (an archive glyph) or a folder (an outline folder with its
+   first letter inside). Clicking one is BROWSING: it changes what the list
+   shows and never the open tab. Built from the folder list, never from a tab's
+   state, so opening and folding it only toggles a class — no rebuild, which is
+   how a press on a chip can never be swapped out from under the pointer. */
+const ICON_MAIN = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/></svg>'
+const ICON_FOLDER = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 6.75A1.75 1.75 0 0 1 4.75 5h3.9c.46 0 .9.18 1.23.51L11 6.75h8.25A1.75 1.75 0 0 1 21 8.5v8.75A1.75 1.75 0 0 1 19.25 19H4.75A1.75 1.75 0 0 1 3 17.25V6.75Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><text x="12" y="15.6" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" font-family="inherit"></text></svg>'
+const chipLetter = name => (Array.from(name.trim())[0] || '?').toUpperCase()
+const cnEl = () => { const e = document.createElement('span'); e.className = 'cn'; return e }
+function chipEl(id, name, counts){
+  const c = document.createElement('div'); c.className = 'chip'
+  c.setAttribute('role', 'button'); c.tabIndex = 0; c.dataset.f = id
+  const ci = document.createElement('span'); ci.className = 'ci'
+  ci.innerHTML = id === '' ? ICON_MAIN : ICON_FOLDER                  // static markup only…
+  c.append(ci, cnEl())
+  c.onclick = () => { if (performance.now() < clickGuard) return; setView(id) }
+  if (id) c.onpointerdown = e => beginChipDrag(e, c, id)             // Main is pinned: it cannot be dragged
+  c.onkeydown = e => { if (e.target === c && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); setView(id) } }
+  if (id){                                                            // Main is not a folder: no rename, no menu
+    c.ondblclick = () => startFolderRename(id)
+    c.oncontextmenu = e => {
+      e.preventDefault()
+      const kb = e.clientX === 0 && e.clientY === 0                   // the menu key: no pointer to anchor to
+      const r = c.getBoundingClientRect()
+      openFolderMenu(kb ? r.left + 20 : e.clientX, kb ? r.bottom : e.clientY, id)
+    }
+  }
+  setChip(c, id, name, counts)
+  return c
+}
+// …and the name goes in as text. Idempotent: it is also how a chip is brought up to date.
+function setChip(c, id, name, counts){
+  const on = id === viewed
+  c.classList.toggle('on', on)
+  if (on) c.setAttribute('aria-current', 'true'); else c.removeAttribute('aria-current')
+  c.dataset.name = name
+  // the dot, and what it says: "oneterm · 1 needs you · 2 working", as the tooltip while folded and to a screen reader
+  const top = counts?.top ?? ''
+  c.dataset.top = top
+  c.dataset.tip = top && F ? F.dotTitle(name, counts) : name
+  c.setAttribute('aria-label', c.dataset.tip)
+  let d = c.querySelector('.cdot')
+  if (!top){ if (d) d.remove() }
+  else {
+    if (!d){ d = document.createElement('i'); c.querySelector('.ci').appendChild(d) }
+    d.className = 'cdot ' + top
+  }
+  const t = c.querySelector('text'); if (t) t.textContent = chipLetter(name)
+  const stale = c.querySelector('input')                              // a rename that has ended
+  if (stale && !renaming) stale.replaceWith(cnEl())
+  const cn = c.querySelector('.cn'); if (cn && cn.textContent !== name) cn.textContent = name
+}
+/* Updated IN PLACE, matched by folder id, never rebuilt: a rebuild would take
+   keyboard focus away from the chip you just pressed Enter on, and could swap a
+   chip out between the two clicks of a double-click. */
+function paintStrip(){
+  const box = $('chips')
+  const have = new Map([...box.children].map(c => [c.dataset.f, c]))
+  const roll = F ? F.rollup(sessions, folders, stateOf) : new Map()      // once per paint, with the page's own stateOf
+  let prev = null
+  for (const [id, name] of [['', 'Main'], ...folders.map(f => [f.id, f.name])]){
+    let c = have.get(id)
+    if (c){ have.delete(id); setChip(c, id, name, roll.get(id)) } else c = chipEl(id, name, roll.get(id))
+    const at = prev ? prev.nextSibling : box.firstChild
+    if (c !== at) box.insertBefore(c, at)
+    prev = c
+  }
+  for (const c of have.values()) c.remove()
+  titleChips(); edgeSoon()
+}
+// The name is the tooltip while the strip is folded, and is on screen while it is open.
+function titleChips(){
+  for (const c of $('chips').children)
+    if (stripOut) c.removeAttribute('title'); else c.title = c.dataset.tip ?? c.dataset.name
+}
+/* With many folders the column scrolls. A chip that has a state and has scrolled
+   out of sight would hide a tab that is waiting on you, so the loudest such state
+   is pinned to that edge of the strip as a small dot. */
+let edgeRaf = 0
+function edgeSoon(){ cancelAnimationFrame(edgeRaf); edgeRaf = requestAnimationFrame(paintEdges) }
+function paintEdges(){
+  const sc = $('chips'), box = sc.getBoundingClientRect()
+  const rank = k => ['', 'done', 'busy', 'wait'].indexOf(k)
+  const loud = { top: '', bot: '' }
+  for (const c of sc.children){
+    const st = c.dataset.top; if (!st) continue
+    const y = c.getBoundingClientRect().top + 8.5                          // the dot's own centre
+    const side = y < box.top ? 'top' : y > box.bottom ? 'bot' : null
+    if (side && rank(st) > rank(loud[side])) loud[side] = st
+  }
+  for (const [side, el] of [['top', $('edgeTop')], ['bot', $('edgeBot')]]){
+    el.hidden = !loud[side]
+    el.firstChild.className = 'cdot' + (loud[side] ? ' ' + loud[side] : '')
+  }
+}
+$('chips').addEventListener('scroll', edgeSoon, { passive: true })
+new ResizeObserver(edgeSoon).observe($('chips'))
+
+/* Opening and folding: 60ms after the pointer enters the strip, 240ms after it
+   leaves the WHOLE rail (leaving the strip into the list does not fold — lead
+   listing changed that after its spec). Coming back cancels a pending fold.
+   While something is being edited or dragged the strip never folds: a rename
+   input that lost its strip would keep `renaming` set for good, and the poll
+   stops while that is set. The fold is owed and paid when the hold clears. */
+let stripOut = false, stripTimer = null, stripOwed = false, pointerInRail = false
+let fmenu = null, fsureFor = null         // the folder menu / the delete confirmation, while open
+const stripOpen = () => stripOut
+const stripHeld = () => !!(drag || renaming || fmenu || fsureFor)
+function setStrip(on){ if (on === stripOut) return; stripOut = on; $('rail').classList.toggle('out', on); titleChips() }
+function openStrip(){ clearTimeout(stripTimer); stripOwed = false; setStrip(true) }
+function closeStrip(){ clearTimeout(stripTimer); stripOwed = false; setStrip(false) }
+function stripSoon(on){
+  clearTimeout(stripTimer)
+  stripTimer = setTimeout(() => {
+    if (on) openStrip()
+    else if (stripHeld()) stripOwed = true
+    else closeStrip()
+  }, on ? 60 : 240)
+}
+// whatever held the strip open has let go: fold it if the pointer is already out
+function settleStrip(){ if (stripOut && !stripHeld() && !pointerInRail) stripSoon(false) }
+
+/* ── managing folders: create, rename, delete ───────────────────────────────
+   The host owns the list (~/.oneterm/folders.json). Each of these posts, then
+   re-reads with refresh(); the chip is also changed locally first so nothing
+   waits on the 1.5s poll. A rename sets `renaming` for the life of its input,
+   which is what makes refresh() skip and paintRail() hold off, exactly as a tab
+   rename does, and it keeps the strip from folding (stripHeld). */
+async function newFolder(){
+  if (!F) return
+  if (folders.length >= F.MAX_FOLDERS){ toast('That is the most folders there can be (' + F.MAX_FOLDERS + ')'); return }
+  const r = await writeLayout('/folder/new?name=' + encodeURIComponent('New folder'))
+  if (!r?.id){ toast('Could not make a folder'); return }
+  if (!folders.some(f => f.id === r.id)) folders = [...folders, { id: r.id, name: 'New folder' }]
+  openStrip(); paintStrip()
+  startFolderRename(r.id)
+}
+function startFolderRename(id){
+  const f = folders.find(x => x.id === id); if (!f || !F) return
+  openStrip()
+  const chip = [...$('chips').children].find(c => c.dataset.f === id); if (!chip) return
+  if (renaming) return                                              // one edit at a time
+  const holder = chip.querySelector('.cn'); if (!holder) return
+  const input = document.createElement('input')
+  input.className = 'rename frename'; input.value = f.name; input.maxLength = F.MAX_NAME
+  input.setAttribute('aria-label', 'Folder name')
+  holder.replaceWith(input); input.focus(); input.select()
+  renaming = true
+  let settled = false
+  const finish = () => { settled = true; renaming = false }
+  const restore = () => { if (settled) return; finish(); paintRail(); settleStrip() }
+  const commit = async () => {
+    if (settled) return
+    const v = F.cleanName(input.value)
+    if (!v || v === f.name) return restore()                        // an empty name is ignored
+    finish()
+    folders = folders.map(x => x.id === id ? { id, name: v } : x); paintRail()
+    const r = await writeLayout('/folder/rename?id=' + encodeURIComponent(id) + '&name=' + encodeURIComponent(v))
+    if (!r?.ok) toast('Could not rename the folder')
+    await refresh(); paintRail(); settleStrip()
+  }
+  input.onclick = e => e.stopPropagation()
+  input.ondblclick = e => e.stopPropagation()
+  input.onblur = commit
+  input.onkeyup = e => e.stopPropagation()
+  input.onkeypress = e => e.stopPropagation()
+  input.onkeydown = e => {
+    e.stopPropagation()                                             // never let Space or Enter reach the chip
+    if (e.key === 'Enter'){ e.preventDefault(); commit() }
+    if (e.key === 'Escape'){ e.preventDefault(); restore() }
+  }
+}
+
+function closeFolderMenu(){ if (!fmenu) return; fmenu.remove(); fmenu = null; settleStrip() }
+function openFolderMenu(x, y, id){
+  const f = folders.find(z => z.id === id); if (!f) return
+  closeFolderMenu()
+  const m = document.createElement('div'); m.className = 'fmenu'; m.setAttribute('role', 'menu')
+  const item = (label, cls, fn) => {
+    const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem')
+    b.textContent = label; if (cls) b.className = cls
+    b.onclick = () => { closeFolderMenu(); fn() }
+    return b
+  }
+  m.append(item('Rename', '', () => startFolderRename(id)), item('Delete', 'del', () => confirmDeleteFolder(f)))
+  m.oncontextmenu = e => e.preventDefault()
+  document.body.appendChild(m)
+  const r = m.getBoundingClientRect()
+  m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px'
+  m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px'
+  fmenu = m
+  m.firstChild.focus()
+}
+
+/* Outside the rail with the other scrims, so the rail's own box and stacking
+   stay out of it. Cancel has the focus: Enter by reflex does the safe thing. */
+function confirmDeleteFolder(f){
+  const n = sessions.filter(s => F && F.folderOf(s, folders) === f.id).length
+  $('fsTitle').textContent = 'Delete folder \u201c' + f.name + '\u201d?'
+  $('fsBody').textContent = n
+    ? 'Its ' + n + (n === 1 ? ' tab' : ' tabs') + ' will move back to Main. No tab is closed.'
+    : 'This folder is empty.'
+  fsureFor = f.id
+  $('foldersure').classList.add('open'); $('fsCancel').focus()
+}
+function closeFolderSure(){ if (!fsureFor) return; fsureFor = null; $('foldersure').classList.remove('open'); settleStrip(); term.focus() }
+$('fsCancel').onclick = closeFolderSure
+$('foldersure').onclick = e => { if (e.target === e.currentTarget) closeFolderSure() }
+$('fsGo').onclick = async () => {
+  const id = fsureFor; if (!id) return
+  closeFolderSure()
+  if (viewed === id) setView('')                                    // the folder you are in is going: Main
+  const r = await writeLayout('/folder/delete?id=' + encodeURIComponent(id))
+  if (!r?.ok) toast('Could not delete the folder')
+  await refresh(); paintRail()
+}
+$('newFolderBtn').onclick = newFolder
+// Esc closes the menu or the confirmation first, and nothing else hears it (the reader would close too).
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' && (fmenu || fsureFor)){
+    e.preventDefault(); e.stopImmediatePropagation()
+    if (fmenu) closeFolderMenu(); else closeFolderSure()
+    return
+  }
+  if (fsureFor && e.key === 'Tab'){                                 // two buttons: keep the focus inside
+    e.preventDefault(); const b = [$('fsCancel'), $('fsGo')]
+    b[(b.indexOf(document.activeElement) + 1) % 2].focus()
+  }
+  if (fmenu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')){
+    e.preventDefault(); const b = [...fmenu.children]
+    b[(b.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : b.length - 1)) % b.length].focus()
+  }
+}, true)
+addEventListener('pointerdown', e => { if (fmenu && !fmenu.contains(e.target)) closeFolderMenu() }, true)
+addEventListener('blur', closeFolderMenu); addEventListener('resize', closeFolderMenu)
+addEventListener('scroll', closeFolderMenu, true)
+{
+  const rail = $('rail')
+  $('strip').addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') stripSoon(true) })
+  rail.addEventListener('pointerenter', () => { pointerInRail = true; clearTimeout(stripTimer) })
+  rail.addEventListener('pointerleave', () => { pointerInRail = false; if (stripOut || stripTimer) stripSoon(false) })
+  // Hover does not fire while a press is held, so a drag opens it from the pointer's x. Only a drag
+  // that has really started and is heading left: a group's line sits at x 44-54, inside the zone, and
+  // pressing it must not open the strip (that turned every group move into filing).
+  addEventListener('pointermove', e => {
+    if (!drag || stripOut || e.clientX >= 56) return
+    if (drag.kind === 'folder' || (drag.moved && e.clientX < drag.startX - 6)) openStrip()
+  }, true)
+  // A drag ends in all of these; after it, the pointer may already be outside (and capture hides that)
+  const released = () => setTimeout(() => { pointerInRail = rail.matches(':hover'); settleStrip() }, 0)
+  addEventListener('pointerup', released, true); addEventListener('pointercancel', released, true)
+  addEventListener('blur', released)
+}
 const HOLD_MS = 300               // a pause this long over a tab arms grouping
 /* The rail's branch glyph. SVG rather than a character: the fork symbols in
    Unicode are missing from enough fonts to render as an empty box. */
 const BRANCH_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" ' +
   'stroke-linecap="round"><circle cx="4.5" cy="3" r="1.6"/><circle cx="4.5" cy="13" r="1.6"/>' +
   '<circle cx="11.5" cy="5" r="1.6"/><path d="M4.5 4.6v6.8M11.5 6.6c0 3.2-7 2.2-7 4.8"/></svg>'
+/* ── the strip as a drop target ───────────────────────────────────────────── */
+
+/* The folder under a point: its id, '' for Main, null for none. The hit area is the chip's whole
+   row of the strip, not just its glyph, and only the part of the column that is in sight. */
+function chipAt(x, y){
+  const sc = $('chips').getBoundingClientRect(), sr = $('strip').getBoundingClientRect()
+  if (x < sr.left || x >= sr.right || y < sc.top || y > sc.bottom) return null
+  for (const c of $('chips').children){
+    const r = c.getBoundingClientRect()
+    if (y >= r.top - 2 && y < r.bottom + 2) return c.dataset.f
+  }
+  return null
+}
+const setOver = f => { for (const c of $('chips').children) c.classList.toggle('over', f !== null && f !== viewed && c.dataset.f === f) }
+
+/* A tab or group in hand, over the strip: the card follows the pointer, the row it came from keeps its
+   place (dimmed), the reorder gap freezes, and a chip under the pointer takes the drop-hover fill.
+   True while over the strip. */
+function aimAtStrip(d, e){
+  const sr = $('strip').getBoundingClientRect()
+  const on = e.clientX < sr.right && e.clientY >= sr.top && e.clientY <= sr.bottom
+  d.onStrip = on
+  d.el.classList.toggle('away', on)
+  if (!on){
+    if (d.ghost){ d.ghost.remove(); d.ghost = null }
+    d.over = null; setOver(null); autoScroll(null)
+    return false
+  }
+  if (!d.ghost){
+    // what it would have said to the list — a join pill, a group line — means nothing over the strip
+    d.el.querySelectorAll(':scope > .dl, :scope > .dp').forEach(x => x.remove())
+    const g = document.createElement('div'); g.className = 'dghost'
+    const names = d.ids.map(id => sessions.find(s => s.id === id)?.label ?? '')
+    const t = document.createElement('span'); t.className = 'gt'; t.textContent = names[0]
+    g.append(t)
+    if (names.length > 1){ const n = document.createElement('span'); n.className = 'gn'; n.textContent = names.length + ' tabs'; g.append(n) }
+    document.body.appendChild(g); d.ghost = g
+  }
+  d.ghost.style.transform = `translate(${e.clientX + 12}px,${e.clientY + 16}px)`      // below-right, as a drag badge sits: the chip's name stays readable
+  d.lastX = e.clientX
+  d.over = chipAt(e.clientX, e.clientY)
+  setOver(d.over)
+  autoScroll(e.clientY)
+  return true
+}
+function endAim(d){
+  if (d.ghost){ d.ghost.remove(); d.ghost = null }
+  setOver(null); autoScroll(null)
+  d.el.classList.remove('away')
+}
+/* Only a real release files. A cancelled press, or one whose release was lost (outside the window), is
+   not a decision: the row returns. */
+const releaseOnStrip = (d, e) => !!(d.moved && d.onStrip && e.type === 'pointerup' && d.over !== null && d.over !== viewed
+  && chipAt(e.clientX, e.clientY) === d.over)       // the chip under the release, not the one the last move saw: a fling out of the window is not a drop
+/* Released over the terminal (right of the rail): nothing happens, the row goes back. Above and below the
+   list stay forgiving, so overshooting the top or bottom row still lands there. */
+const leftTheRail = e => e.clientX >= $('rail').getBoundingClientRect().right
+function fileOrReturn(d, filed){
+  if (filed) fileDrop(d.ids, d.over); else paintRail()
+}
+
+/* Filing, as the page paints it and the host writes it: the same F.fileTabs, run here on the list as it
+   is now (other folders' tabs stay in `sessions`) and there on the state as it is then. */
+async function fileDrop(ids, folder){
+  const r = F && F.fileTabs(sessions, folders, ids, folder)
+  if (!r){ paintRail(); return }
+  const byId = new Map(sessions.map(s => [s.id, s])), moved = new Set(ids)
+  sessions = r.ids.map((id, i) => ({ ...byId.get(id), group: r.groups[i] || null,
+                                     folder: moved.has(id) ? (r.folder || null) : byId.get(id).folder }))
+  paintRail()
+  const res = await writeLayout('/file?ids=' + ids.join(',') + '&folder=' + encodeURIComponent(folder))
+  if (!res?.ok){ toast(ids.length > 1 ? 'Could not move the tabs' : 'Could not move the tab'); lastSig = ''; await refresh() }
+}
+
+/* The chips scroll, so a drop can need one that is out of sight: near either end of the column,
+   the pointer scrolls it. `y` null stops. */
+let autoRaf = 0, autoY = null
+function autoScroll(y){
+  autoY = y
+  if (y === null){ cancelAnimationFrame(autoRaf); autoRaf = 0; return }
+  if (autoRaf) return
+  const tick = () => {
+    autoRaf = 0
+    if (!drag || autoY === null) return
+    const sc = $('chips'), r = sc.getBoundingClientRect(), z = 36
+    const v = autoY < r.top + z ? -(1 - Math.max(0, autoY - r.top) / z)
+            : autoY > r.bottom - z ? (1 - Math.max(0, r.bottom - autoY) / z) : 0
+    if (v){ sc.scrollTop += v * 10; if (drag.kind === 'folder') chipTarget(drag, autoY); else { drag.over = chipAt(drag.lastX, autoY); setOver(drag.over) } }
+    autoRaf = requestAnimationFrame(tick)
+  }
+  autoRaf = requestAnimationFrame(tick)
+}
+
+/* ── a chip in hand: folder order ─────────────────────────────────────────── */
+
+function beginChipDrag(e, c, id){
+  if (e.button !== 0 || renaming || drag || fmenu || fsureFor) return
+  if (e.target.closest('input')) return
+  const chips = [...$('chips').children], idx = chips.indexOf(c)
+  if (idx < 1) return                                               // Main, first and pinned, is never in hand
+  drag = { kind: 'folder', id, el: c, chips, idx, to: idx, step: c.getBoundingClientRect().height + 4,
+           startX: e.clientX, startY: e.clientY, moved: false, ghost: null, lastY: e.clientY }
+  holdPointer(c, e)
+}
+function folderMove(e){
+  const d = drag
+  if (!d.moved){
+    if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < DRAG_THRESHOLD) return
+    d.moved = true
+    document.body.classList.add('folder-dragging'); d.el.classList.add('src')
+    const g = d.el.cloneNode(true)                                  // a chip is plain markup: its clone is its ghost
+    g.classList.remove('src', 'over'); g.classList.add('cloned'); g.classList.toggle('wide', $('rail').classList.contains('out')); g.removeAttribute('title'); g.style.transform = ''
+    const r = d.el.getBoundingClientRect(); g.style.width = r.width + 'px'; g.style.height = r.height + 'px'
+    d.gx = d.startX - r.left; d.gy = d.startY - r.top                // keeps the grip: it stays under the pointer where it was picked up
+    document.body.appendChild(g); d.ghost = g
+  }
+  d.ghost.style.transform = `translate(${e.clientX - d.gx}px,${e.clientY - d.gy}px)`
+  autoScroll(e.clientY)
+  chipTarget(d, e.clientY)
+}
+/* Where the folder would land: its slot is the one whose centre the pointer has passed, counted among
+   the other chips, never above Main. The dimmed source travels to that slot and the chips between slide. */
+function chipTarget(d, y){
+  d.lastY = y
+  const sc = $('chips'), top = sc.getBoundingClientRect().top - sc.scrollTop - sc.offsetTop
+  const mid = c => top + c.offsetTop + c.offsetHeight / 2
+  let to = 1
+  for (let i = 1; i < d.chips.length; i++) if (i !== d.idx && mid(d.chips[i]) < y) to++
+  to = Math.max(1, Math.min(d.chips.length - 1, to))
+  if (to === d.to && d.slid) return
+  d.to = to; d.slid = true
+  d.chips.forEach((c, i) => {
+    let shift = 0
+    if (c === d.el) shift = (to - d.idx) * d.step
+    else if (d.idx < to && i > d.idx && i <= to) shift = -d.step
+    else if (d.idx > to && i >= to && i < d.idx) shift = d.step
+    c.style.transform = shift ? `translateY(${shift}px)` : ''
+  })
+}
+async function endChipDrag(d, e){
+  autoScroll(null)
+  if (d.el.isConnected) try { d.el.releasePointerCapture?.(e.pointerId) } catch {}
+  if (d.ghost){ d.ghost.remove(); d.ghost = null }
+  for (const c of d.chips) c.style.transform = ''
+  d.el.classList.remove('src'); document.body.classList.remove('folder-dragging')
+  const owed = railOwed; railOwed = false
+  if (!d.moved){ if (owed) paintRail(); return }
+  clickGuard = performance.now() + 150                              // the click that follows this release is not one
+  if (e.type !== 'pointerup' || d.to === d.idx){ paintRail(); return }
+  const rest = d.chips.filter(c => c !== d.el)
+  const before = rest[d.to]?.dataset.f ?? null                      // the chip it now sits above; null: last
+  const next = F && F.moveFolder(folders, d.id, before)
+  if (!next){ paintRail(); return }
+  folders = next; paintRail()
+  const res = await writeLayout('/folder/reorder?id=' + encodeURIComponent(d.id) + '&before=' + encodeURIComponent(before ?? ''))
+  if (!res?.ok){ toast('Could not move the folder'); lastSig = ''; await refresh() }
+}
 
 /* Pointer-driven sorting, modelled on dnd-kit's vertical list strategy (what
    the tables list uses). HTML5 drag-and-drop cannot do this: it hands you an
@@ -1018,6 +1601,7 @@ const BRANCH_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" 
    was a hairline showing where the drop would land. Here the neighbours
    actually move. */
 let drag = null
+let clickGuard = 0                // a chip click that ends a real drag is not a click
 const DRAG_THRESHOLD = 4          // px before a press becomes a drag, so clicks survive
 /* A repaint that arrived mid-press, owed once the press ends. See paintRail. */
 let railOwed = false
@@ -1034,13 +1618,15 @@ function beginDrag(e, el, id){
      others, and the rows that slide aside move by the held row's own height. */
   const box = el.getBoundingClientRect()
   const step = box.height + 1
-  drag = { id, el, rows, idx, to: idx, step, startY: e.clientY, mid0: box.top + box.height / 2, moved: false }
+  drag = { id, ids: [id], el, rows, idx, to: idx, step, startX: e.clientX, startY: e.clientY,
+           mid0: box.top + box.height / 2, moved: false, onStrip: false, over: null, ghost: null }
   holdPointer(el, e)
   /* With groups, travel maps onto groups.mjs's drop positions: each group
      edge costs half a row more (the doorway), and a tab you could group with
      holds still while you are over its middle. Without the module: rows, as ever. */
   if (G){
-    const layout = G.dropLayout(sessions, id), gm = G.memberMap(sessions)
+    const vis = visible()
+    const layout = G.dropLayout(vis, id), gm = G.memberMap(vis)
     Object.assign(drag, { layout, gm, group: gm.get(id) ?? null, pos: layout.origin, hold: null })
   }
 }
@@ -1077,13 +1663,15 @@ function onDragMove(e){
      repaint stayed owed, so the rail froze until the next click. */
   if (e.buttons === 0){ endDrag(e); return }
   if (drag.kind === 'group'){ groupMove(e); return }
+  if (drag.kind === 'folder'){ folderMove(e); return }
   const dy = e.clientY - drag.startY
   if (!drag.moved){
-    if (Math.abs(dy) < DRAG_THRESHOLD) return      // still a click, not a drag
+    if (Math.hypot(e.clientX - drag.startX, dy) < DRAG_THRESHOLD) return      // still a click, not a drag
     drag.moved = true
     document.body.classList.add('rail-dragging')
     drag.el.classList.add('drag-src')
   }
+  if (aimAtStrip(drag, e)){ if (drag.layout) trackHold(null, e); return }   // over the strip the list holds still
   drag.el.style.transform = `translateY(${dy}px)`
 
   if (!drag.layout){
@@ -1124,8 +1712,9 @@ function beginGroupDrag(e, wrap, handle){
   if (idx < 0) return
   e.preventDefault()
   const cs = getComputedStyle(wrap), box = wrap.getBoundingClientRect()
-  drag = { kind: 'group', el: wrap, handle, rows: items, idx, to: idx, startY: e.clientY, moved: false,
-           members: [...wrap.querySelectorAll(':scope > .sess')].map(r => r.dataset.id),
+  const members = [...wrap.querySelectorAll(':scope > .sess')].map(r => r.dataset.id)
+  drag = { kind: 'group', el: wrap, handle, rows: items, idx, to: idx, startX: e.clientX, startY: e.clientY, moved: false,
+           members, ids: members, onStrip: false, over: null, ghost: null,
            rects: items.map(x => x.getBoundingClientRect()),
            step: box.height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom) + 1 }
   holdPointer(handle, e)
@@ -1133,10 +1722,11 @@ function beginGroupDrag(e, wrap, handle){
 function groupMove(e){
   const d = drag, dy = e.clientY - d.startY
   if (!d.moved){
-    if (Math.abs(dy) < DRAG_THRESHOLD) return
+    if (Math.hypot(e.clientX - d.startX, dy) < DRAG_THRESHOLD) return
     d.moved = true
     document.body.classList.add('group-dragging'); d.el.classList.add('lifted')
   }
+  if (aimAtStrip(d, e)) return                      // over the strip the list holds still
   d.el.style.transform = `translateY(${dy}px)`
   const mid = i => (d.rects[i].top + d.rects[i].bottom) / 2
   const top = d.rects[d.idx].top + dy, bottom = d.rects[d.idx].bottom + dy
@@ -1151,13 +1741,16 @@ function endGroupDrag(d, e){
   d.el.classList.remove('lifted')
   document.body.classList.remove('group-dragging')
   const owed = railOwed; railOwed = false
+  const filed = releaseOnStrip(d, e); endAim(d)
   if (!d.moved){ if (owed) paintRail(); return }
+  if (d.onStrip){ fileOrReturn(d, filed); return }
+  if (leftTheRail(e)){ paintRail(); return }
   if (d.to === d.idx){ paintRail(); return }
   /* Moving down it lands after the item at `to`, moving up before it: either
      way, before whatever sits at `to` once the group is lifted out. */
   const b = d.rows.filter(x => x !== d.el)[d.to]
   const before = b ? (b.matches('.grp') ? b.querySelector('.sess') : b).dataset.id : null
-  const r = G.resolveGroupMove(sessions, d.members, before)
+  const r = G.resolveGroupMove(visible(), d.members, before)
   if (!r){ paintRail(); return }
   applyDrop(r)
 }
@@ -1259,6 +1852,7 @@ async function endDrag(e){
   removeEventListener('pointerup', endDrag)
   removeEventListener('pointercancel', endDrag)
   if (d.kind === 'group'){ endGroupDrag(d, e); return }
+  if (d.kind === 'folder'){ endChipDrag(d, e); return }
   /* Best effort: releasePointerCapture THROWS for a pointer id that is not
      active, and a throw here stopped endDrag halfway — the frozen-rail state
      all over again. Nothing in here may abort. */
@@ -1271,16 +1865,21 @@ async function endDrag(e){
   d.el.classList.remove('drag-src', 'aiming', 'grouping')
   document.body.classList.remove('rail-dragging')
   const owed = railOwed; railOwed = false
+  const filed = releaseOnStrip(d, e); endAim(d)
   if (!d.moved){ if (owed) paintRail(); return }   // it was a click after all
+  if (d.onStrip){ fileOrReturn(d, filed); return }
+  if (leftTheRail(e)){ paintRail(); return }
   if (d.layout){ dropGrouped(d); return }
   if (d.to === d.idx){ paintRail(); return }
 
-  const next = sessions.slice()
-  const [moved] = next.splice(d.idx, 1)
-  next.splice(d.to, 0, moved)
-  sessions = next
+  const vis = visible().slice()
+  const [moved] = vis.splice(d.idx, 1)
+  vis.splice(d.to, 0, moved)
+  const ids = mergeOrder(vis.map(x => x.id))
+  const byId = new Map(sessions.map(s => [s.id, s]))
+  sessions = ids.map(id => byId.get(id))
   paintRail()                                       // optimistic: no wait, no flicker
-  await writeLayout('/reorder?ids=' + sessions.map(x => x.id).join(','))
+  await writeLayout('/reorder?ids=' + ids.join(','))
 }
 
 /* A grouped drop: groups.mjs says what the rail becomes — order AND every
@@ -1290,7 +1889,7 @@ async function dropGrouped(d){
   const armed = d.hold?.armed
   const p = d.layout.positions[d.pos]
   if (!armed && d.pos === d.layout.origin){ paintRail(); return }
-  const r = G.resolveDrop(sessions, d.id,
+  const r = G.resolveDrop(visible(), d.id,
     armed ? { onto: d.layout.rows[d.hold.r].id } : { before: p.before, group: p.group })
   if (!r){ paintRail(); return }
   applyDrop(r)
@@ -1298,10 +1897,16 @@ async function dropGrouped(d){
 /* What a tab's or a group's drop makes of the rail, applied here first so
    nothing waits on the round trip, then sent whole in one /reorder. */
 async function applyDrop(r){
+  /* `r` covers the VISIBLE tabs only (that is the list groups.mjs was given).
+     The tabs of other folders keep their slots and their groups, and the whole
+     merged layout is what goes to the host — /reorder stays one flat list. */
+  const ids = mergeOrder(r.ids)
+  const group = new Map(sessions.map(s => [s.id, s.group || '']))
+  r.ids.forEach((id, i) => group.set(id, r.groups[i] || ''))
   const byId = new Map(sessions.map(s => [s.id, s]))
-  sessions = r.ids.map((id, i) => ({ ...byId.get(id), group: r.groups[i] || null }))
+  sessions = ids.map(id => ({ ...byId.get(id), group: group.get(id) || null }))
   paintRail()
-  await writeLayout('/reorder?ids=' + r.ids.join(',') + '&groups=' + r.groups.join(','))
+  await writeLayout('/reorder?ids=' + ids.join(',') + '&groups=' + ids.map(id => group.get(id)).join(','))
 }
 
 /* Bumped on both sides of every layout write. A poll that was in flight
@@ -1333,9 +1938,14 @@ function doneChime(s, a, now, extra){
 async function refresh(){
   if (drag || renaming) return                               // never repaint mid-press
   const seq = layoutSeq
-  const list = await api('/sessions'); if (!list) return
+  const raw = await api('/sessions?folders=1'); if (!raw) return
+  // `{ sessions, folders }`; a host from before folders sends the bare array
+  const list = Array.isArray(raw) ? raw : raw.sessions
+  if (!Array.isArray(list)) return
+  const nextFolders = Array.isArray(raw) ? [] : (raw.folders ?? [])
   // Across a layout write, or during one: the answer may predate it.
   if (seq !== layoutSeq || layoutWriting) return
+  if (drag || renaming) return                               // a press began while the answer was on its way: the next poll has it
   for (const s of list){
     const a = activity.get(s.id) ?? {}
     /* Sounds fire on STABLE transitions only. Both signals are sampled — a
@@ -1403,14 +2013,21 @@ async function refresh(){
   }
   // ctxPct and model belong here too: paintRail only runs when this changes,
   // so a bar left out of the signature would draw once and then sit frozen.
-  const sig = JSON.stringify(list.map(s => [s.id, s.label, s.cwd, s.waiting, s.working, s.cmd, s.skip,
-                                            s.ctxPct, s.model, s.group,
-                                            (activity.get(s.id)||{}).doneUnseen]))
+  const sig = JSON.stringify([list.map(s => [s.id, s.label, s.cwd, s.waiting, s.working, s.cmd, s.skip,
+                                             s.ctxPct, s.model, s.group, s.folder,
+                                             (activity.get(s.id)||{}).doneUnseen]),
+                              nextFolders.map(f => [f.id, f.name])])
   const changed = sig !== lastSig; lastSig = sig
-  sessions = list
-  if (!sessions.some(s => s.id === active)) { active = sessions[0]?.id ?? null; if (active) writeHash(active) }
+  sessions = list; folders = nextFolders
+  // the folder you were in is gone (deleted here or in another window): Main
+  let snapped = false
+  if (viewed && !folders.some(f => f.id === viewed)){ viewed = ''; persistView(); snapped = true }
+  /* Not before startup has chosen: it reads the link and the remembered tab
+     itself, and a stale remembered id must not be replaced (and the link
+     overwritten with it) by whatever happens to be first. */
+  if (booted && !sessions.some(s => s.id === active)){ active = fallbackAfter(active); if (active) writeHash(active) }
   // a 4s poll that repaints unconditionally restarts the pulse too
-  if (changed) paintRail(); else paintTitle()
+  if (changed || snapped) paintRail(); else paintTitle()
   // Unconditional: the reset CLOCK moves even when no session state does, and
   // the meters sit outside the rail signature that gates paintRail.
   paintMeters()
@@ -1492,9 +2109,16 @@ function paintRail(){
      lands on one element and the release on another, so the click never
      fires. Owe it instead, and endDrag pays it the moment the press ends. */
   if (drag){ railOwed = true; return }
+  paintStrip()
   const box = $('slist'); box.innerHTML = ''
-  if (!G) for (const s of sessions) box.appendChild(rowEl(s))
-  else for (const it of G.railItems(sessions)){
+  const vis = visible()
+  if (!vis.length && sessions.length){
+    const h = document.createElement('div'); h.className = 'hint'
+    h.textContent = 'No tabs here yet — drag some in.'
+    box.appendChild(h)
+  }
+  if (!G) for (const s of vis) box.appendChild(rowEl(s))
+  else for (const it of G.railItems(vis)){
     if (it.kind === 'tab'){ box.appendChild(rowEl(it.s)); continue }
     const wrap = document.createElement('div')
     wrap.className = 'grp'; wrap.dataset.c = it.color; wrap.dataset.g = it.id
@@ -1659,19 +2283,25 @@ function writeHash(id){
   history.replaceState(null, '', '#' + encodeURIComponent(s.id))
 }
 
-async function switchTo(id){
-  if (id === active){ term.focus(); return }
+/* `force` connects even to the tab that is already `active`: the socket-close
+   handler needs that, because a poll can name the fallback tab active before
+   the handler runs, and "already active" then meant never connecting at all. */
+async function switchTo(id, force = false){
+  if (id === active && !force){ viewTab(id); term.focus(); return }
   active = id; localStorage.setItem('oneterm-active', id); writeHash(id)
   const a = activity.get(id); if (a){ a.doneUnseen = false; a.notified = false }
+  viewTab(id)
   paintRail(); connect(id)
 }
 async function newSession(cmd, cwd, skip, resume){
   const r = await post('/new?cmd=' + cmd + '&cwd=' + encodeURIComponent(cwd || '') +
     '&skip=' + (skip ? 1 : 0) + '&cols=' + term.cols + '&rows=' + term.rows +
-    (resume ? '&resume=' + encodeURIComponent(resume) : ''))
+    (resume ? '&resume=' + encodeURIComponent(resume) : '') +
+    (viewed ? '&folder=' + viewed : ''))      // it opens in the folder you are looking at
   if (!r?.id){ toast(r?.error === 'no_such_directory' ? 'no such directory: ' + (r.cwd||'') : "couldn't start that session"); return }
   hideOverlay(); await refresh()
   active = r.id; localStorage.setItem('oneterm-active', r.id); writeHash(r.id)
+  viewTab(r.id)
   paintRail(); connect(r.id)
 }
 /* The host decides what a branch is — forked conversation or fresh shell — and
@@ -1706,6 +2336,7 @@ async function branchSession(id, { newTab = false } = {}){
        left the address bar, and any link copied from it, on the parent. */
     active = r.id; localStorage.setItem('oneterm-active', r.id)
     history.replaceState(null, '', '#' + encodeURIComponent(r.id))
+    viewTab(r.id)             // a branch is in its parent's folder, which may not be the one in view
     paintRail(); connect(r.id)
   } finally { branching = false }
 }
@@ -1978,7 +2609,7 @@ addEventListener('keydown', e => {
   if (meta && e.shiftKey && e.key.toLowerCase() === 'b'){ e.preventDefault()
     if (!e.repeat && active){ closeSheet(); branchSession(active) }; return }
   if (meta && /^[1-9]$/.test(e.key)){
-    const t = sessions[Number(e.key) - 1]
+    const t = visible()[Number(e.key) - 1]       // the numbers are the rows you can see
     if (t){ e.preventDefault(); closeSheet(); switchTo(t.id) }
     return
   }
@@ -2364,18 +2995,31 @@ function firstRun(){
 }
 ;(async () => {
   sendResize()
-  const [sk, pr, cv] = await Promise.all([api('/skills'), api('/projects'), api('/conversations'), groupsReady])
+  const [sk, pr, cv] = await Promise.all([api('/skills'), api('/projects'), api('/conversations'), groupsReady, foldersReady])
   skills = sk ?? []; projects = pr ?? []; conversations = cv ?? []
   $('skillCount').textContent = String(skills.length)
   await refresh()
-  if (!sessions.length) firstRun()
+  if (!sessions.length){
+    booted = true
+    // no tab to read a folder from, but the folder this window was last in still says where a new one goes
+    if (F){ viewed = F.initialView({ saved: sessionStorage.getItem('oneterm-folder') ?? localStorage.getItem('oneterm-active-folder') ?? undefined }, folders); paintRail() }
+    firstRun()
+  }
   else {
     hideOverlay()
     /* A link beats the remembered session: if someone opened this URL to get
        to a specific tab, that is a deliberate instruction and localStorage is
        just the last thing they happened to be looking at. */
-    active = sessionFromHash() ?? (sessions.some(s => s.id === active) ? active : null)
-             ?? sessions[0].id
+    const link = sessionFromHash()
+    active = link ?? (sessions.some(s => s.id === active) ? active : null)
+    /* The folder to open on: the link's tab's folder, then the one this window
+       (or the last one) was in, then the open tab's. */
+    viewed = F ? F.initialView({ link: link ? tabFolder(link) : undefined,
+                                 saved: sessionStorage.getItem('oneterm-folder') ?? localStorage.getItem('oneterm-active-folder') ?? undefined,
+                                 open: active ? tabFolder(active) : undefined }, folders) : ''
+    persistView()
+    active = active ?? fallbackAfter(null) ?? sessions[0].id
+    booted = true
     localStorage.setItem('oneterm-active', active); writeHash(active)
     paintRail(); connect(active)     // not switchTo(): its same-id guard would bail
     // Editing the URL, or a back/forward that crosses a hash, should move too.

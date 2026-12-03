@@ -36,6 +36,12 @@ what exists; there is no session list to drift out of sync.
   Hold a dragged tab over another for a moment to group the two; drag a tab
   half a row past a group's edge to take it out. Drag a group's line to move
   the whole group.
+- **Folders** — a slim strip of folder chips on the rail's left edge slides out
+  when you point at it and folds away on its own. Each chip shows one folder's
+  tabs; drag a tab (or a whole group) onto a chip to file it. A chip's corner
+  dot says what is inside: needs you, working or finished — the loudest wins.
+  Main is the folder every tab starts in, and a deleted folder's tabs fall back
+  to it, so a folder can never hide a tab.
 - **An awake switch** — bottom-right of the rail. On, the Mac keeps running
   with the lid closed (`pmset -a disablesleep 1`), and the switch glows so it
   is never on unnoticed. It needs root once: the first click shows the macOS
@@ -89,6 +95,27 @@ architecture and most non-obvious decisions are commented where they were
 made. `bin/install.sh` is the part most likely to need changing. Run
 `bash bin/reload.sh` after editing the host; it refuses to restart on a syntax
 error and runs the full test gate first.
+
+## Folders
+
+Folders are names kept in `~/.oneterm/folders.json` (override the path with
+`ONETERM_FOLDERS_FILE`); a tab's folder is its tmux option `@oneterm_folder`.
+Main is "no folder", and every id the host hands back for it is `''`. The
+registry and the tmux option are written by the host only, through these routes
+(all `POST` except the last, on the host's own port):
+
+- `/folder/new?name=` — add a folder, returns its id
+- `/folder/rename?id=&name=` and `/folder/delete?id=`
+- `/folder/reorder?id=&before=` — empty `before` puts it last
+- `/file?ids=a,b&folder=<id|''>` — file tabs (or whole groups) into a folder;
+  they land at the top of it. `/new` and `/branch` accept `folder=` too.
+- `GET /sessions?folders=1` — `{sessions, folders}` in one read
+
+The decisions (what a folder shows, where a filed tab lands, which dot a chip
+wears) live in `folders.mjs`, which the page and the host both import, and are
+covered by `test/folders.test.mjs`, `test/folderstore.test.mjs` and the
+isolated-host `test/e2e-folders.mjs`. `?rail=0` hides the rail, folders
+included. Design: `plan/tab-folders.md`.
 
 ## Development
 
