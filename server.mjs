@@ -29,7 +29,7 @@ import { classify, liveTail, LIVE_LINES, paneWindow, processTable, claudePid } f
 // Same reason as detect.mjs: the tests must run the decision that ships, not a
 // copy of it. This one has been wrong twice, so it is the last place to allow
 // a second implementation to drift.
-import { hookWorking as agentsWorking, applyEvent, decideWorking, pruneAgents, registryStatus,
+import { hookWorking as agentsWorking, applyEvent, decideWorking, pruneAgents, registryStatus, registrySessionId,
          tailDiffArms } from './agentstate.mjs'
 // What a branch is called, which conversation it forks and where it lands —
 // pure, so test/branch.test.mjs runs the decisions that ship.
@@ -49,6 +49,12 @@ const execFileP = promisify(execFile)
 const ROOT = dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.PORT ?? 7331)
 const PREFIX = 'oneterm_'
+
+/* A DeepSeek tab is a CLAUDE tab (same state detection, chimes, branching) that
+ * launches through this script instead of bare `claude`. The script reads the
+ * API key from the Keychain and points Claude Code at DeepSeek; it is also what
+ * the `deepseek` shell function calls, so the settings live in one place. */
+const DEEPSEEK_BIN = join(process.env.HOME || '', '.claude/bin/deepseek')
 
 /* launchd gives us a bare PATH, so never rely on it — resolve real paths once. */
 const TMUX = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux']
@@ -78,20 +84,23 @@ async function listSessions() {
                '#{@oneterm_label}', '#{@oneterm_cwd}', '#{@oneterm_cmd}',
                '#{@oneterm_skip}', '#{@oneterm_order}', '#{@oneterm_group}',
                '#{pane_current_path}', '#{pane_pid}', '#{alternate_on}',
-               '#{@oneterm_folder}'].join(D)
+               '#{@oneterm_provider}', '#{@oneterm_folder}'].join(D)
   const out = await tmux(['list-sessions', '-F', fmt])
-  const FIELDS = 13
+  const FIELDS = 14
   return out.split('\n').filter(l => l.startsWith(PREFIX)).map(line => {
     const parts = line.split(D)
     // A row with the wrong field count means something injected the delimiter.
     // Drop it rather than render shifted fields as if they were real.
     if (parts.length !== FIELDS) { console.warn('[skip malformed row]', parts[0]); return null }
     const [name, created, attached, label, cwd, cmd, skip, order, group, livePath,
-           panePid, alt, folder] = parts
+           panePid, alt, provider, folder] = parts
     return { id: name.slice(PREFIX.length), name,
              created: Number(created) * 1000, attached: attached !== '0',
              label: label || name, cmd: cmd || 'shell',
              skip: skip === '1',
+             // Which API a claude tab runs on. Only 'deepseek' is a value; anything
+             // else (including unset) is the Claude subscription, which has no badge.
+             provider: provider === 'deepseek' ? 'deepseek' : null,
              order: order === '' || order === undefined ? null : Number(order),
              // Exactly the minted shape or nothing: a hand-set or garbage
              // value is no group, never something the page has to guess at.
@@ -462,8 +471,9 @@ async function annotateWaiting(list) {
       const pane = panePulse(s, tail, c)          // pane + latch bookkeeping
 
       // Claude Code's own status for this tab, when it has written one.
-      const registry = s.claudePid === undefined ? undefined
-        : registryStatus(await readRegistry(s.claudePid), { pid: s.claudePid, tmux: s.name })
+      const who = { pid: s.claudePid, tmux: s.name }
+      const entry = s.claudePid === undefined ? undefined : await readRegistry(s.claudePid)
+      const registry = registryStatus(entry, who)
 
       // The rule this implements lives in agentstate.mjs, next to the code.
       const d = decideWorking({
@@ -487,6 +497,12 @@ async function annotateWaiting(list) {
       const hs = hookState.get(s.id)
       s.ctxPct = hs?.ctxPct
       s.model  = hs?.model
+      /* The conversation running in the tab, for the rail's copy button.
+         Claude Code's registry first — the live process naming itself — and
+         the transcript the hook last stamped when there is no entry (an older
+         Claude Code). A shell has none, even one that used to run claude. */
+      s.convId = s.cmd !== 'claude' ? undefined
+        : registrySessionId(entry, who) ?? conversationIdFromTranscript(hs?.transcript) ?? undefined
       /* NOT hs.limits. These windows belong to the ACCOUNT, not the session,
          and a session only reports them when it happens to re-render — so
          per-session values are just snapshots from different moments, and the
@@ -690,7 +706,7 @@ async function readConversations() {
   return data
 }
 
-async function createSession({ id, cmd, cwd, cols, rows, skip, resume, fork, label, folder }) {
+async function createSession({ id, cmd, cwd, cols, rows, skip, resume, fork, label, provider, folder }) {
   const name = PREFIX + id
 /* What a dead TUI leaves behind.
  *
@@ -716,7 +732,8 @@ const TTY_RESET = "stty sane 2>/dev/null; printf '\\033[?1000l\\033[?1002l\\033[
      --resume <id>. The id comes from the transcript's own sessionId, and the
      session is created with that conversation's cwd, so the agent wakes up
      where it left off rather than wherever the picker was opened from. */
-  const claudeCmd = 'claude'
+  const agentBin = provider === 'deepseek' ? `'${DEEPSEEK_BIN.replace(/'/g, `'\\''`)}'` : 'claude'
+  const claudeCmd = agentBin
     + (skip ? ' --dangerously-skip-permissions' : '')
     + (resume ? ` --resume ${resume}` : '')
     /* A BRANCH: the same conversation under a new session id, so the two tabs
@@ -748,6 +765,8 @@ const TTY_RESET = "stty sane 2>/dev/null; printf '\\033[?1000l\\033[?1002l\\033[
    * @oneterm_label is deliberately NOT touched: the tab keeps its name. */
   const inner = cmd === 'claude'
     ? `${claudeCmd}; ${TTY_RESET}; ${TMUX} set-option -t ${name} @oneterm_cmd shell 2>/dev/null; ` +
+      // a shell is on no provider: drop the DeepSeek badge along with the CC one
+      `${TMUX} set-option -t ${name} -u @oneterm_provider 2>/dev/null; ` +
       `echo; echo "[oneterm] claude exited — this tab is now a shell. ` +
       `run 'claude --continue' to pick up where you left off."; exec ${SHELL} -l`
     : `exec ${SHELL} -l`
@@ -788,6 +807,8 @@ const TTY_RESET = "stty sane 2>/dev/null; printf '\\033[?1000l\\033[?1002l\\033[
   // shells have no such flag — never stamp a session with a badge that lies
   await tmux(['set-option', '-t', name, '@oneterm_skip',
               (skip && cmd === 'claude') ? '1' : '0'])
+  if (provider === 'deepseek' && cmd === 'claude')
+    await tmux(['set-option', '-t', name, '@oneterm_provider', 'deepseek'])
   // '' / undefined is Main: no option at all. Callers run inside layoutWrite,
   // so no poll sees the tab before it has its folder.
   if (folder) await tmux(['set-option', '-t', name, '@oneterm_folder', folder])
@@ -1405,10 +1426,19 @@ async function route(req, res) {
        refused BEFORE anything is created. */
     const wantFolder = q.get('folder') ?? ''
     if (wantFolder !== '' && !validFolder(wantFolder)) return json(res, { error: 'bad_folder' }, 400)
+    /* "DeepSeek" is a claude tab on another API, not a third command: every
+       rule keyed on cmd === 'claude' (state, chimes, branch, the CC tag) must
+       keep applying to it. The page asks for cmd=deepseek; it is stored as
+       cmd claude + provider deepseek. */
+    const deepseek = q.get('cmd') === 'deepseek'
+    if (deepseek && !existsSync(DEEPSEEK_BIN)) {
+      res.writeHead(400, {'content-type':'application/json'})
+      return res.end(JSON.stringify({ error: 'no_deepseek_launcher' }))
+    }
     // Inside layoutWrite, so a poll cannot see the tab a moment before its folder.
-    await layoutWrite(() => createSession({ id, cmd: q.get('cmd') || 'shell',
+    await layoutWrite(() => createSession({ id, cmd: deepseek ? 'claude' : (q.get('cmd') || 'shell'),
       cwd: q.get('cwd') || HOME, cols: Number(q.get('cols')), rows: Number(q.get('rows')),
-      skip: q.get('skip') === '1', resume,
+      skip: q.get('skip') === '1', resume, provider: deepseek ? 'deepseek' : undefined,
       folder: folderOf({ folder: wantFolder }, folderStore.get()) }))
     return json(res, { id })
   }
@@ -1524,6 +1554,8 @@ async function route(req, res) {
       await createSession({ id, cmd: parent.cmd, cwd,
         cols: Number(q.get('cols')), rows: Number(q.get('rows')),
         skip: parent.skip, resume, fork: true,
+        // a branch of a DeepSeek chat continues on DeepSeek, not on the subscription
+        provider: parent.provider,
         // …and in the parent's folder
         folder,
         label: branchLabel(parent.label, list.map(s => s.label)) })

@@ -13,6 +13,8 @@
  * Persistence and timers stay in server.mjs; nothing here touches the clock
  * except through an injected `now`. */
 
+import { CONV_ID } from './branch.mjs'
+
 /* An agent that dies without firing Stop — killed, crashed, or replaced —
  * leaves working=true behind forever, and because working is ANY agent, one
  * dead bucket pins the whole session busy. Observed in the wild within minutes
@@ -56,13 +58,30 @@ export const REGISTRY_WORKING  = new Set(['busy', 'shell'])
 
 /** The registry's status for THIS tab's claude, or undefined when the entry
  * is missing, malformed, or belongs to some other claude. */
-export function registryStatus(entry, { pid, tmux }) {
-  if (!entry || typeof entry !== 'object') return undefined
-  if (entry.pid !== pid) return undefined
+export function registryStatus(entry, who) {
+  if (!ownEntry(entry, who)) return undefined
+  return REGISTRY_STATUSES.has(entry.status) ? entry.status : undefined
+}
+
+/** The conversation THIS tab's claude says it is in, from the same entry under
+ * the same trust rules — what the rail's copy button puts on the clipboard.
+ * It is the live process's own answer, so it is right before the first
+ * message too, when a fresh branch has no transcript on disk to be named by.
+ * Exactly the minted shape or undefined: the value ends up pasted into a
+ * `claude --resume`, so garbage is no id rather than something to try. */
+export function registrySessionId(entry, who) {
+  if (!ownEntry(entry, who)) return undefined
+  return typeof entry.sessionId === 'string' && CONV_ID.test(entry.sessionId)
+    ? entry.sessionId : undefined
+}
+
+function ownEntry(entry, { pid, tmux }) {
+  if (!entry || typeof entry !== 'object') return false
+  // A real pid on both sides: undefined === undefined is not a match.
+  if (!Number.isInteger(pid) || entry.pid !== pid) return false
   // "session:@window.%pane" — tmux forbids ':' in a session name, so the
   // first field is exactly the session.
-  if (typeof entry.tmux !== 'string' || entry.tmux.split(':')[0] !== tmux) return undefined
-  return REGISTRY_STATUSES.has(entry.status) ? entry.status : undefined
+  return typeof entry.tmux === 'string' && entry.tmux.split(':')[0] === tmux
 }
 
 /** Working if ANY live agent in the session is working. undefined = never heard. */

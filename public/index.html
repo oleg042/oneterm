@@ -252,6 +252,16 @@ body.folder-dragging .chip{user-select:none;cursor:grabbing}
 .sess .tag{flex:none;font-family:var(--mono);font-size:9px;letter-spacing:.08em;
   color:var(--faint);text-transform:uppercase}
 .sess.on .tag{color:var(--accent)}
+/* Copy the Claude Code session id. Sits right after the CC tag in the tag's
+   own faint colour, so it reads as part of that badge rather than a fourth
+   button; the hit area is bigger than the glyph. */
+.sess .cp{flex:none;display:grid;place-items:center;width:13px;height:15px;margin-left:-5px;
+  border-radius:3px;color:var(--faint);cursor:pointer;font-style:normal;font-size:10px;
+  opacity:.75;transition:opacity var(--sp) var(--ease),color var(--sp) var(--ease)}
+.sess .cp svg{width:10px;height:10px}
+.sess:hover .cp{opacity:1}
+.sess .cp:hover{color:var(--accent);background:var(--paper)}
+.sess .cp.done{opacity:1;color:var(--ok)}
 .sess .warn{flex:none;color:var(--warn);font-size:10px;font-style:normal}
 .sess .p{font-family:var(--mono);font-size:10px;color:var(--faint);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
@@ -658,6 +668,7 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
     <div class="opts">
       <div class="seg" id="cmdseg">
         <button data-cmd="claude" aria-pressed="true">Claude</button>
+        <button data-cmd="deepseek" aria-pressed="false" title="Claude Code on the DeepSeek API">DeepSeek</button>
         <button data-cmd="shell" aria-pressed="false">Shell</button>
       </div>
       <label class="chk" id="skipwrap" title="claude --dangerously-skip-permissions">
@@ -1129,6 +1140,7 @@ const soundNeeds = () => tone([[523, 0, 0.15], [784, 0.11, 0.15], [1046, 0.22, 0
 
 /* ── rail ────────────────────────────────────────────────────────────────── */
 let armedKill = null, armedBranch = null, armTimer = null, lastSig = '', renaming = false
+let copiedId = null, copiedTimer = null      // the row whose copy button shows ✓
 
 /* Branch groups. Which tabs are a group, and where a drop lands, are decided
    in groups.mjs — the very file the host imports and the tests run, loaded
@@ -1449,6 +1461,11 @@ const HOLD_MS = 300               // a pause this long over a tab arms grouping
 const BRANCH_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" ' +
   'stroke-linecap="round"><circle cx="4.5" cy="3" r="1.6"/><circle cx="4.5" cy="13" r="1.6"/>' +
   '<circle cx="11.5" cy="5" r="1.6"/><path d="M4.5 4.6v6.8M11.5 6.6c0 3.2-7 2.2-7 4.8"/></svg>'
+/* Copy-the-session-id: two offset sheets, the glyph every app uses for copy. */
+const COPY_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" ' +
+  'stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>' +
+  '<path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg>'
+
 /* ── the strip as a drop target ───────────────────────────────────────────── */
 
 /* The folder under a point: its id, '' for Main, null for none. The hit area is the chip's whole
@@ -1620,7 +1637,7 @@ let railOwed = false
 
 function beginDrag(e, el, id){
   if (e.button !== 0 || renaming || drag) return      // one drag at a time, whatever the pointers do
-  if (e.target.closest('.x, .br, input')) return          // row buttons, rename field
+  if (e.target.closest('.x, .br, .cp, input')) return     // row buttons, rename field
   /* The rows, not the list's children: a group wraps its own. */
   const rows = [...$('slist').querySelectorAll('.sess')]
   const idx = rows.indexOf(el)
@@ -2026,7 +2043,7 @@ async function refresh(){
   // ctxPct and model belong here too: paintRail only runs when this changes,
   // so a bar left out of the signature would draw once and then sit frozen.
   const sig = JSON.stringify([list.map(s => [s.id, s.label, s.cwd, s.waiting, s.working, s.cmd, s.skip,
-                                             s.ctxPct, s.model, s.group, s.folder,
+                                             s.ctxPct, s.model, s.group, s.folder, s.convId,
                                              (activity.get(s.id)||{}).doneUnseen]),
                               nextFolders.map(f => [f.id, f.name])])
   const changed = sig !== lastSig; lastSig = sig
@@ -2168,7 +2185,12 @@ function rowEl(s){
   el.innerHTML =
       '<i class="d ' + st + '"></i><span class="txt">' +
       '<span class="t"><span class="nm">' + esc(s.label) + '</span>' +
-      '<i class="tag">' + (s.cmd === 'claude' ? 'cc' : 'sh') + '</i>' +
+      '<i class="tag">' + (s.cmd === 'claude' ? (s.provider === 'deepseek' ? 'ds' : 'cc') : 'sh') + '</i>' +
+      /* Only once the host knows the id: a button that copies nothing, or
+         copies a guess, is worse than no button. */
+      (s.cmd === 'claude' && s.convId
+        ? '<i class="cp' + (copiedId === s.id ? ' done' : '') + '">' +
+          (copiedId === s.id ? '✓' : COPY_ICON) + '</i>' : '') +
       /* No word for the state: the dot already says it, in colour and in
          motion, and repeating it in text stole the room the session NAME
          needed — which is the one thing the dot cannot tell you. */
@@ -2186,8 +2208,24 @@ function rowEl(s){
        hand, and Chrome counts clicks by the OS, not per element — so
        confirming a branch also fired dblclick, which bubbled here and opened
        a rename, and renaming made refresh() skip the new tab entirely. */
-    if (e.target.closest('.br, .x')) return
+    if (e.target.closest('.br, .x, .cp')) return
     e.preventDefault(); e.stopPropagation(); startRename(el, s)
+  }
+  const cp = el.querySelector('.cp')
+  if (cp){
+    cp.title = 'copy session id — ' + s.convId
+    cp.onclick = e => {
+      e.stopPropagation()
+      const id = s.convId
+      navigator.clipboard.writeText(id).then(() => {
+        toast('copied session id ' + id)
+        /* State, not a class flip on this element: the 4s poll can repaint the
+           row in between, and the ✓ has to survive that like the armed ✓s do. */
+        copiedId = s.id; paintRail()
+        clearTimeout(copiedTimer)
+        copiedTimer = setTimeout(() => { copiedId = null; paintRail() }, 1500)
+      }, () => toast('the browser refused the clipboard — click the page and try again', 4000))
+    }
   }
   el.dataset.id = s.id
   el.onpointerdown = e => beginDrag(e, el, s.id)
@@ -2499,7 +2537,7 @@ function paletteItems(){
 }
 function newItems(){
   const out = projects.map(p => ({
-    kind: p.root ? 'root' : (newCmd === 'claude' ? 'claude' : 'shell'),
+    kind: p.root ? 'root' : newCmd,
     t: p.name, s: tilde(p.path),
     run: () => newSession(newCmd, p.path, skipOn())}))
   /* Anywhere on disk, not just ~/Projects and not just its children. Typing a
@@ -2594,7 +2632,7 @@ $('nq').oninput = () => { sel = 0; render(); checkTypedPath() }
 for (const b of $('cmdseg').children) b.onclick = () => {
   newCmd = b.dataset.cmd
   for (const o of $('cmdseg').children) o.setAttribute('aria-pressed', String(o === b))
-  const on = newCmd === 'claude'
+  const on = newCmd !== 'shell'          // claude and deepseek both take the flag
   $('skipwrap').style.opacity = on ? '1' : '.35'
   $('skipbox').disabled = !on
   render()

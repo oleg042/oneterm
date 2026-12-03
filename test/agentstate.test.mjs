@@ -3,7 +3,7 @@
  * the user, or the exact thing a reviewer said would.
  *   node test/agentstate.test.mjs */
 import { hookWorking, applyEvent, decideWorking, pruneAgents, tailDiffArms,
-         registryStatus, AGENT_TTL_MS } from '../agentstate.mjs'
+         registryStatus, registrySessionId, AGENT_TTL_MS } from '../agentstate.mjs'
 
 let pass = 0, fail = 0
 const ok  = m => { pass++; console.log(`  \x1b[32m✓\x1b[0m ${m}`) }
@@ -318,6 +318,26 @@ console.log('\n15. THE REPORTED BUG — a background agent behind an idle prompt
         if ((registry === 'busy' || registry === 'shell') && !r.working) violations++
       }
   is(violations, 0, 'across all 30 combinations: a live pane is never idle, and neither is a busy registry')
+}
+
+console.log('\n16. the session id the rail copies — the registry\'s, under the same trust rules')
+{
+  const entry = { pid: 67939, sessionId: 'fc4f94d4-7629-4b0c-a756-dcadf87f9fde',
+                  status: 'idle', tmux: 'oneterm_smvebagvj:@16.%16' }
+  const ours = { pid: 67939, tmux: 'oneterm_smvebagvj' }
+  is(registrySessionId(entry, ours), 'fc4f94d4-7629-4b0c-a756-dcadf87f9fde', 'our claude names its own session')
+  is(registrySessionId({ ...entry, status: 'bogus' }, ours), 'fc4f94d4-7629-4b0c-a756-dcadf87f9fde',
+     'the id does not depend on the status word')
+  is(registrySessionId({ ...entry, tmux: 'oneterm_other:@1.%1' }, ours), undefined,
+     'ANOTHER tab\'s file never hands this tab its id')
+  is(registrySessionId({ ...entry, pid: 1 }, ours), undefined, 'a pid that does not match is ignored')
+  is(registrySessionId({ ...entry, tmux: undefined }, ours), undefined, 'no pane recorded → no id')
+  is(registrySessionId({ ...entry, sessionId: 'abc; rm -rf ~' }, ours), undefined,
+     'anything but the minted shape is no id — it gets pasted into a command line')
+  is(registrySessionId({ ...entry, sessionId: 42 }, ours), undefined, 'a non-string is no id')
+  is(registrySessionId(undefined, ours), undefined, 'no file (an older Claude Code) → no id')
+  is(registrySessionId({ ...entry, pid: undefined }, { pid: undefined, tmux: 'oneterm_smvebagvj' }),
+     undefined, 'no live claude pid → no id, even if a file happens to lack one too')
 }
 
 console.log(`\n─────────────────────────────\n  ${pass} passed, ${fail} failed`)

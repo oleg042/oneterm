@@ -31,6 +31,10 @@ what exists; there is no session list to drift out of sync.
 - **Branch any session** — the branch button on a tab (click twice), or
   ⌘⇧B, forks the conversation into a new tab right under it. The original is
   never touched; press Esc Esc in the branch to rewind it further back.
+- **Copy a session's id** — the small copy icon after a tab's CC tag puts
+  that tab's Claude Code session id on the clipboard, ready for
+  `claude --resume <id>` anywhere else. Read from Claude Code's own session
+  registry, so it is right even before the first message.
 - **Branch groups** — a branch and the tab it came from share a coloured line
   and tint in the rail, so renamed branches still read as one piece of work.
   Hold a dragged tab over another for a moment to group the two; drag a tab
