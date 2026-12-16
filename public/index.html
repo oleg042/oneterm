@@ -1586,9 +1586,20 @@ function aimAtStrip(d, e){
   const sr = $('strip').getBoundingClientRect()
   const toNow = overNow(e.clientX, e.clientY)
   const on = toNow || (e.clientX < sr.right && e.clientY >= sr.top && e.clientY <= sr.bottom)
+  /* Above the list (the title row, on the way to the Now circle): the list clips a row dragged up
+     there, so it vanished behind the title. The card follows the pointer instead, and the row waits,
+     dimmed, in the slot it would land in — a release here is still the forgiving "overshot the top
+     row" reorder, never a drop. */
+  const head = !on && e.clientY < sr.top && e.clientX < $('rail').getBoundingClientRect().right
   d.onStrip = on
-  d.el.classList.toggle('away', on)
-  if (!on){
+  d.el.classList.toggle('away', on || head)
+  if (head){
+    const off = d.kind === 'group'
+      ? (d.to < d.idx ? d.rects[d.to].top - d.rects[d.idx].top : d.rects[d.to].bottom - d.rects[d.idx].bottom)
+      : (d.to - d.idx) * d.step
+    d.el.style.transform = off ? `translateY(${off}px)` : ''
+  }
+  if (!on && !head){
     if (d.ghost){ d.ghost.remove(); d.ghost = null }
     d.over = null; setOver(null); autoScroll(null)
     return false
@@ -1605,9 +1616,9 @@ function aimAtStrip(d, e){
   }
   d.ghost.style.transform = `translate(${e.clientX + 12}px,${e.clientY + 16}px)`      // below-right, as a drag badge sits: the chip's name stays readable
   d.lastX = e.clientX
-  d.over = toNow ? NOW : chipAt(e.clientX, e.clientY)
+  d.over = toNow ? NOW : head ? null : chipAt(e.clientX, e.clientY)
   setOver(d.over)
-  autoScroll(toNow ? null : e.clientY)
+  autoScroll(toNow || head ? null : e.clientY)
   return true
 }
 function endAim(d){
