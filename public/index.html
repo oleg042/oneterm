@@ -77,6 +77,27 @@ body.norail aside{display:none}
 .brand{padding:20px 20px 16px;font-size:12px;font-weight:500;letter-spacing:.16em;
   text-transform:uppercase;color:var(--faint)}
 .brand b{color:var(--accent);font-weight:500}
+/* Now: the tabs you are working on right now. A button at the right end of the title row — Now sits
+   ACROSS folders, so it lives above them, not among them. Click: show only those tabs. Drag a tab
+   onto it: add it. Quiet like the strip's chips; the accent while you are in Now. Its row's padding
+   is trimmed by the button's own, so the glyph lines up with the rail's right edge and the title. */
+.brand{display:flex;align-items:center;padding-right:12px;padding-top:14px;padding-bottom:10px}
+.brand .bn{flex:1;padding-top:6px;padding-bottom:6px}
+.nowbtn{flex:none;position:relative;display:flex;align-items:center;gap:5px;height:28px;padding:0 6px 0 7px;
+  border-radius:6px;color:var(--faint);letter-spacing:0;text-transform:none;cursor:pointer;
+  transition:color var(--sp) var(--ease),background var(--sp) var(--ease)}
+.nowbtn:hover,.nowbtn:focus-visible{color:var(--ink);outline:none;background:var(--raise)}
+.nowbtn.on{color:var(--accent)}
+.nowbtn.over{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent)}
+.nowbtn .ni{position:relative;width:18px;height:18px;display:grid;place-items:center}
+.nowbtn .ni .cdot{top:-1px;right:-2px}
+.nowbtn .nc{font-family:var(--mono);font-size:10px;font-variant-numeric:tabular-nums;line-height:1}
+.nowbtn .nc:empty{display:none}
+/* A tab dropped on Now: one soft pulse, so a drop is never silent. */
+.nowbtn.took{animation:nowtook 480ms var(--ease)}
+@keyframes nowtook{0%{background:color-mix(in srgb,var(--accent) 28%,transparent)}100%{background:transparent}}
+@media (prefers-reduced-motion:reduce){.nowbtn.took{animation:none}}
 
 .slist{flex:1 1 0;min-height:0;overflow-y:auto;padding:2px 10px 10px;display:flex;flex-direction:column;gap:1px}
 .slist::-webkit-scrollbar{width:6px}
@@ -290,6 +311,15 @@ body.folder-dragging .chip{user-select:none;cursor:grabbing}
 .sess .br:hover{color:var(--accent);background:var(--paper)}
 .sess .x.armed{opacity:1;color:var(--sink);background:var(--err);font-size:11px}
 .sess .br.armed{opacity:1;color:var(--sink);background:var(--accent);font-size:11px}
+/* Drop from Now: only in the Now view, left of branch. Not red and not a ×: it closes nothing,
+   the tab stays open in its folder. */
+.sess .nd{cursor:pointer;position:absolute;top:5px;right:45px;opacity:0;width:18px;height:18px;
+  display:grid;place-items:center;border-radius:3px;color:var(--faint);transition:opacity var(--sp) var(--ease)}
+.sess .nd svg{width:11px;height:11px}
+.sess:hover .nd,.sess .nd:focus-visible{opacity:1}
+.sess .nd:hover{color:var(--accent);background:var(--paper)}
+.slist.nowv .sess .t{padding-right:54px}
+body.rail-dragging .sess .nd{opacity:0}
 /* Same feel as the tables list: the row you hold lifts and follows the pointer,
    and the rows it would displace slide out of the way to open a gap. Only the
    OTHERS animate — the held row must track the pointer with zero lag. */
@@ -583,7 +613,7 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
 <body>
 
 <aside id="rail">
-  <div class="brand">one<b>term</b></div>
+  <div class="brand"><span class="bn">one<b>term</b></span><button type="button" class="nowbtn" id="nowBtn" data-f="@now"><span class="nc" id="nowCount"></span><span class="ni"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.25" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="9" r="1.75" fill="currentColor"/></svg></span></button></div>
   <div class="railbody">
     <nav id="strip" aria-label="Folders">
       <div class="sc" id="chips"></div>
@@ -784,6 +814,12 @@ let retry = 0, retryTimer = null, wantId = null
    until startup has chosen the first tab and view, so an early poll cannot
    pick a fallback tab before that decision is made. */
 let folders = [], viewed = '', booted = false
+/* Now (now.mjs): `nowIds` is the host's list of the tabs you are working on right
+   now, in its own order; `nowView` is true while the rail shows them instead of
+   a folder. Now is a view ACROSS folders, not one of them: `viewed` keeps the
+   folder you were last in, so a new tab still lands there (and in Now). */
+let nowIds = [], nowView = false
+const NOW = '@now'                 // the Now chip's id in chipAt/setOver; never a folder id (FOLDER_ID has no '@')
 let skills = [], projects = [], conversations = []
 /* Past Claude Code conversations from EVERY folder. Its own /resume is
    scoped to the directory you launched in, so resuming something from
@@ -1172,27 +1208,50 @@ function loadFolders(n = 0){
     })
 }
 const foldersReady = loadFolders()
+/* Now loads the same way. Until it arrives the Now chip shows and takes drops, but the list is a folder's. */
+let N = null
+function loadNow(n = 0){
+  return import('/now.mjs' + (n ? '?retry=' + n : '')).then(m => { N = m; lastSig = ''; if (n) refresh() },
+    e => {
+      console.warn('[now] unavailable for now', e)
+      if (n < 6) setTimeout(() => loadNow(n + 1), 5000 * (n + 1))
+    })
+}
+const nowReady = loadNow()
+const inNow = id => nowIds.includes(id)
 /* The tabs the rail draws — and so the list every drag decision (groups.mjs)
    is made on, since a group is a run in what you SEE. Hidden tabs stay in
    `sessions`; a reorder sends the whole merged list (see mergeOrder). */
-const visible = () => F ? F.visibleTabs(sessions, folders, viewed) : sessions
+const visible = () => nowView && N ? N.nowTabs(sessions, nowIds)
+                    : F ? F.visibleTabs(sessions, folders, viewed) : sessions
 // null for a tab we do not have (yet): the caller must not read that as Main
 const tabFolder = id => { const s = sessions.find(x => x.id === id); return s ? (F ? F.folderOf(s, folders) : '') : null }
 function persistView(){
   try { sessionStorage.setItem('oneterm-folder', viewed) } catch {}      // this window
   try { localStorage.setItem('oneterm-active-folder', viewed) } catch {} // the next window
+  try { sessionStorage.setItem('oneterm-now', nowView ? '1' : '0') } catch {}
+  try { localStorage.setItem('oneterm-active-now', nowView ? '1' : '0') } catch {}
 }
-function setView(id){ if (id === viewed) return; viewed = id; persistView(); paintRail() }
-// Going TO a tab brings its folder with it: a jump, never a leave-you-lost
-function viewTab(id){ const f = tabFolder(id); if (f !== null && f !== viewed) setView(f) }
+function setView(id){ if (id === viewed && !nowView) return; viewed = id; nowView = false; persistView(); paintRail() }
+function setNowView(){ if (nowView || !N) return; nowView = true; persistView(); paintRail() }
+/* Going TO a tab brings its folder with it: a jump, never a leave-you-lost. In
+   Now, a tab that is in Now is already in view, so Now stays. */
+function viewTab(id){
+  if (nowView && inNow(id)) return
+  const f = tabFolder(id); if (f !== null && (f !== viewed || nowView)) setView(f)
+}
 /* The open tab is gone: the first other tab of the folder you are in, else the
    first anywhere — and the view follows it, so the rail never shows a folder
    the terminal is not in. One rule for the three places it happens. */
 function fallbackAfter(goneId){
+  if (nowView && N){                                                  // in Now: the next Now tab, while there is one
+    const id = N.nowFallback(sessions, nowIds, goneId)
+    if (id) return id
+  }
   const pick = F ? F.pickFallback(sessions, folders, viewed, goneId)
                  : (sessions.find(s => s.id !== goneId) ? { id: sessions.find(s => s.id !== goneId).id, folder: '' } : null)
   if (!pick) return null
-  if (pick.folder !== viewed) setView(pick.folder)
+  if (pick.folder !== viewed || nowView) setView(pick.folder)
   return pick.id
 }
 /* A reorder of the VISIBLE tabs, put back into the whole list: the host keeps
@@ -1235,7 +1294,7 @@ function chipEl(id, name, counts){
 }
 // …and the name goes in as text. Idempotent: it is also how a chip is brought up to date.
 function setChip(c, id, name, counts){
-  const on = id === viewed
+  const on = id === viewed && !nowView
   c.classList.toggle('on', on)
   if (on) c.setAttribute('aria-current', 'true'); else c.removeAttribute('aria-current')
   c.dataset.name = name
@@ -1258,7 +1317,30 @@ function setChip(c, id, name, counts){
 /* Updated IN PLACE, matched by folder id, never rebuilt: a rebuild would take
    keyboard focus away from the chip you just pressed Enter on, and could swap a
    chip out between the two clicks of a double-click. */
+/* The Now button, in the title row. A drop target like a folder chip; no menu, never dragged. */
+const nowChip = () => $('nowBtn')
+$('nowBtn').onclick = () => { if (performance.now() < clickGuard) return; setNowView() }
+function paintNowChip(){
+  const c = nowChip()
+  const counts = N ? N.nowRollup(sessions, nowIds, stateOf) : null
+  const n = N ? N.nowTabs(sessions, nowIds).length : 0
+  c.classList.toggle('on', nowView)
+  if (nowView) c.setAttribute('aria-current', 'true'); else c.removeAttribute('aria-current')
+  const tip = n ? (counts?.top && F ? F.dotTitle('Now', counts) : 'Now') + ' · ' + n + (n === 1 ? ' tab' : ' tabs') + ' you are working on'
+                : 'Now · drag the tabs you are working on here'
+  c.title = tip; c.setAttribute('aria-label', tip)
+  $('nowCount').textContent = n ? String(n) : ''
+  // the loudest state among them, as a folder chip shows it — so a Now tab waiting on you is never out of sight
+  const top = counts?.top ?? ''
+  let d = c.querySelector('.cdot')
+  if (!top){ if (d) d.remove() }
+  else {
+    if (!d){ d = document.createElement('i'); c.querySelector('.ni').appendChild(d) }
+    d.className = 'cdot ' + top
+  }
+}
 function paintStrip(){
+  paintNowChip()
   const box = $('chips')
   const have = new Map([...box.children].map(c => [c.dataset.f, c]))
   const roll = F ? F.rollup(sessions, folders, stateOf) : new Map()      // once per paint, with the page's own stateOf
@@ -1418,7 +1500,9 @@ $('foldersure').onclick = e => { if (e.target === e.currentTarget) closeFolderSu
 $('fsGo').onclick = async () => {
   const id = fsureFor; if (!id) return
   closeFolderSure()
-  if (viewed === id) setView('')                                    // the folder you are in is going: Main
+  if (viewed === id){                                               // the folder you are in is going: Main
+    if (nowView){ viewed = ''; persistView() } else setView('')     // …unless you are in Now, which stays
+  }
   const r = await writeLayout('/folder/delete?id=' + encodeURIComponent(id))
   if (!r?.ok) toast('Could not delete the folder')
   await refresh(); paintRail()
@@ -1462,6 +1546,9 @@ const HOLD_MS = 300               // a pause this long over a tab arms grouping
 const BRANCH_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" ' +
   'stroke-linecap="round"><circle cx="4.5" cy="3" r="1.6"/><circle cx="4.5" cy="13" r="1.6"/>' +
   '<circle cx="11.5" cy="5" r="1.6"/><path d="M4.5 4.6v6.8M11.5 6.6c0 3.2-7 2.2-7 4.8"/></svg>'
+/* Drop from Now: a ring with a bar through it — off this list, not closed. */
+const DROP_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" ' +
+  'stroke-linecap="round"><circle cx="8" cy="8" r="5.75"/><path d="M5.25 8h5.5"/></svg>'
 /* Copy-the-session-id: two offset sheets, the glyph every app uses for copy. */
 const COPY_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" ' +
   'stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>' +
@@ -1480,14 +1567,25 @@ function chipAt(x, y){
   }
   return null
 }
-const setOver = f => { for (const c of $('chips').children) c.classList.toggle('over', f !== null && f !== viewed && c.dataset.f === f) }
+/* Over the Now button, with a few px to spare all round: a target that small at the top corner of the
+   rail should not need aiming. */
+function overNow(x, y){
+  const r = nowChip().getBoundingClientRect(), m = 6
+  return x >= r.left - m && x < r.right + m && y >= r.top - m && y < r.bottom
+}
+// A drop target under a point: NOW, a folder id, '' for Main, null for none.
+const targetAt = (x, y) => overNow(x, y) ? NOW : chipAt(x, y)
+// What a drop there would do nothing to: the view you are in (Now, or the folder) takes no drop.
+const here = () => nowView ? NOW : viewed
+const setOver = f => { for (const c of [nowChip(), ...$('chips').children]) c.classList.toggle('over', f !== null && f !== here() && c.dataset.f === f) }
 
 /* A tab or group in hand, over the strip: the card follows the pointer, the row it came from keeps its
    place (dimmed), the reorder gap freezes, and a chip under the pointer takes the drop-hover fill.
    True while over the strip. */
 function aimAtStrip(d, e){
   const sr = $('strip').getBoundingClientRect()
-  const on = e.clientX < sr.right && e.clientY >= sr.top && e.clientY <= sr.bottom
+  const toNow = overNow(e.clientX, e.clientY)
+  const on = toNow || (e.clientX < sr.right && e.clientY >= sr.top && e.clientY <= sr.bottom)
   d.onStrip = on
   d.el.classList.toggle('away', on)
   if (!on){
@@ -1507,9 +1605,9 @@ function aimAtStrip(d, e){
   }
   d.ghost.style.transform = `translate(${e.clientX + 12}px,${e.clientY + 16}px)`      // below-right, as a drag badge sits: the chip's name stays readable
   d.lastX = e.clientX
-  d.over = chipAt(e.clientX, e.clientY)
+  d.over = toNow ? NOW : chipAt(e.clientX, e.clientY)
   setOver(d.over)
-  autoScroll(e.clientY)
+  autoScroll(toNow ? null : e.clientY)
   return true
 }
 function endAim(d){
@@ -1519,13 +1617,53 @@ function endAim(d){
 }
 /* Only a real release files. A cancelled press, or one whose release was lost (outside the window), is
    not a decision: the row returns. */
-const releaseOnStrip = (d, e) => !!(d.moved && d.onStrip && e.type === 'pointerup' && d.over !== null && d.over !== viewed
-  && chipAt(e.clientX, e.clientY) === d.over)       // the chip under the release, not the one the last move saw: a fling out of the window is not a drop
+const releaseOnStrip = (d, e) => !!(d.moved && d.onStrip && e.type === 'pointerup' && d.over !== null && d.over !== here()
+  && targetAt(e.clientX, e.clientY) === d.over)       // the chip under the release, not the one the last move saw: a fling out of the window is not a drop
 /* Released over the terminal (right of the rail): nothing happens, the row goes back. Above and below the
    list stay forgiving, so overshooting the top or bottom row still lands there. */
 const leftTheRail = e => e.clientX >= $('rail').getBoundingClientRect().right
 function fileOrReturn(d, filed){
-  if (filed) fileDrop(d.ids, d.over); else paintRail()
+  if (!filed){ paintRail(); return }
+  if (d.over === NOW) addToNow(d.ids); else fileDrop(d.ids, d.over)
+}
+
+/* ── Now: add, drop, reorder ─────────────────────────────────────────────────
+   Applied here first so nothing waits on the round trip, then the host works it
+   out on its own list and its answer is the list from then on. writeLayout, so a
+   poll that left before the write cannot paint it undone. */
+let nowPending = 0
+async function nowWrite(path, guess){
+  if (guess){ nowIds = guess; paintRail() }
+  nowPending++
+  let r = null
+  try { r = await writeLayout(path) } finally { nowPending-- }
+  lastSig = ''                                    // the next poll repaints whatever it brings
+  // Writes run in order on the host, so only the LAST answer is the list: an earlier one would paint a later guess undone.
+  if (Array.isArray(r?.now)){ if (!nowPending){ nowIds = r.now; paintRail() } return true }
+  if (!nowPending) await refresh()
+  return false
+}
+async function addToNow(ids, { after = null, quiet = false } = {}){
+  const live = new Set(sessions.map(s => s.id))
+  const fresh = ids.filter(id => !inNow(id))
+  const guess = N ? N.addNow(nowIds, ids, live, after) : null
+  if (!quiet && fresh.length){
+    const c = nowChip(); c.classList.remove('took'); void c.offsetWidth; c.classList.add('took')
+    const name = sessions.find(s => s.id === fresh[0])?.label ?? ''
+    toast(fresh.length > 1 ? fresh.length + ' tabs added to Now' : '\u201c' + name + '\u201d added to Now')
+  } else if (!quiet) toast(ids.length > 1 ? 'Those are already in Now' : 'Already in Now')
+  if (!fresh.length){ paintRail(); return }
+  const ok = await nowWrite('/now/add?ids=' + fresh.join(',') + (after ? '&after=' + after : ''), guess)
+  if (!ok && !quiet) toast('Could not add to Now')
+}
+async function dropFromNow(id){
+  const ok = await nowWrite('/now/drop?ids=' + id, nowIds.filter(x => x !== id))
+  if (!ok) toast('Could not drop it from Now')
+}
+async function orderNowTo(visIds){
+  const guess = N && N.orderNow(nowIds, visIds)
+  if (!guess){ paintRail(); return }
+  await nowWrite('/now/order?ids=' + visIds.join(','), guess)
 }
 
 /* Filing, as the page paints it and the host writes it: the same F.fileTabs, run here on the list as it
@@ -1638,7 +1776,7 @@ let railOwed = false
 
 function beginDrag(e, el, id){
   if (e.button !== 0 || renaming || drag) return      // one drag at a time, whatever the pointers do
-  if (e.target.closest('.x, .br, .cp, input')) return     // row buttons, rename field
+  if (e.target.closest('.x, .br, .cp, .nd, input')) return     // row buttons, rename field
   /* The rows, not the list's children: a group wraps its own. */
   const rows = [...$('slist').querySelectorAll('.sess')]
   const idx = rows.indexOf(el)
@@ -1649,12 +1787,14 @@ function beginDrag(e, el, id){
   const box = el.getBoundingClientRect()
   const step = box.height + 1
   drag = { id, ids: [id], el, rows, idx, to: idx, step, startX: e.clientX, startY: e.clientY,
-           mid0: box.top + box.height / 2, moved: false, onStrip: false, over: null, ghost: null }
+           mid0: box.top + box.height / 2, moved: false, onStrip: false, over: null, ghost: null,
+           // a drag in Now reorders Now from the list as it was at the press, whatever changes meanwhile
+           nowView, order: nowView ? rows.map(r => r.dataset.id) : null }
   holdPointer(el, e)
   /* With groups, travel maps onto groups.mjs's drop positions: each group
      edge costs half a row more (the doorway), and a tab you could group with
      holds still while you are over its middle. Without the module: rows, as ever. */
-  if (G){
+  if (G && !nowView){                                  // Now is flat: its own order, no groups
     const vis = visible()
     const layout = G.dropLayout(vis, id), gm = G.memberMap(vis)
     Object.assign(drag, { layout, gm, group: gm.get(id) ?? null, pos: layout.origin, hold: null })
@@ -1902,6 +2042,12 @@ async function endDrag(e){
   if (d.layout){ dropGrouped(d); return }
   if (d.to === d.idx){ paintRail(); return }
 
+  if (d.nowView || nowView){                        // Now's own order: the host's global one is never touched
+    if (!d.nowView || !nowView){ paintRail(); return }  // the view changed under the press: not a decision
+    const ids = d.order.slice(), [m] = ids.splice(d.idx, 1)
+    ids.splice(d.to, 0, m)
+    orderNowTo(ids); return
+  }
   const vis = visible().slice()
   const [moved] = vis.splice(d.idx, 1)
   vis.splice(d.to, 0, moved)
@@ -1973,6 +2119,7 @@ async function refresh(){
   const list = Array.isArray(raw) ? raw : raw.sessions
   if (!Array.isArray(list)) return
   const nextFolders = Array.isArray(raw) ? [] : (raw.folders ?? [])
+  const nextNow = Array.isArray(raw?.now) ? raw.now : nowIds
   // Across a layout write, or during one: the answer may predate it.
   if (seq !== layoutSeq || layoutWriting) return
   if (drag || renaming) return                               // a press began while the answer was on its way: the next poll has it
@@ -2046,9 +2193,9 @@ async function refresh(){
   const sig = JSON.stringify([list.map(s => [s.id, s.label, s.cwd, s.waiting, s.working, s.cmd, s.skip,
                                              s.ctxPct, s.model, s.group, s.folder, s.convId,
                                              (activity.get(s.id)||{}).doneUnseen]),
-                              nextFolders.map(f => [f.id, f.name])])
+                              nextFolders.map(f => [f.id, f.name]), nextNow])
   const changed = sig !== lastSig; lastSig = sig
-  sessions = list; folders = nextFolders
+  sessions = list; folders = nextFolders; nowIds = nextNow
   // the folder you were in is gone (deleted here or in another window): Main
   let snapped = false
   if (viewed && !folders.some(f => f.id === viewed)){ viewed = ''; persistView(); snapped = true }
@@ -2141,13 +2288,15 @@ function paintRail(){
   if (drag){ railOwed = true; return }
   paintStrip()
   const box = $('slist'); box.innerHTML = ''
+  box.classList.toggle('nowv', nowView)
   const vis = visible()
-  if (!vis.length && sessions.length){
+  if (!vis.length && (sessions.length || nowView)){
     const h = document.createElement('div'); h.className = 'hint'
-    h.textContent = 'No tabs here yet — drag some in.'
+    h.textContent = nowView ? 'Nothing here yet. Open a folder and drag the tabs you are working on onto the circle next to the title.'
+                            : 'No tabs here yet — drag some in.'
     box.appendChild(h)
   }
-  if (!G) for (const s of vis) box.appendChild(rowEl(s))
+  if (!G || nowView) for (const s of vis) box.appendChild(rowEl(s))
   else for (const it of G.railItems(vis)){
     if (it.kind === 'tab'){ box.appendChild(rowEl(it.s)); continue }
     const wrap = document.createElement('div')
@@ -2209,7 +2358,7 @@ function rowEl(s){
        hand, and Chrome counts clicks by the OS, not per element — so
        confirming a branch also fired dblclick, which bubbled here and opened
        a rename, and renaming made refresh() skip the new tab entirely. */
-    if (e.target.closest('.br, .x, .cp')) return
+    if (e.target.closest('.br, .x, .cp, .nd')) return
     e.preventDefault(); e.stopPropagation(); startRename(el, s)
   }
   const cp = el.querySelector('.cp')
@@ -2275,6 +2424,17 @@ function rowEl(s){
     branchSession(s.id, { newTab: e.metaKey || e.ctrlKey })
   }
   el.appendChild(br); el.appendChild(x)
+  /* In Now, a way out of Now. It only takes the tab off this list: the tab stays
+     open, in its folder. One click — nothing is lost, and the circle puts it back. */
+  if (nowView){
+    const nd = document.createElement('span')
+    nd.className = 'nd'; nd.innerHTML = DROP_ICON
+    nd.title = 'Drop from Now (the tab stays open)'
+    nd.setAttribute('role', 'button'); nd.tabIndex = -1
+    nd.onclick = e => { e.stopPropagation(); if (e.detail > 1) return; dropFromNow(s.id) }   // a double-click is one drop: the next row slides under it
+    nd.ondblclick = e => e.stopPropagation()
+    el.appendChild(nd)
+  }
   return el
 }
 function startRename(el, s){
@@ -2351,6 +2511,7 @@ async function newSession(cmd, cwd, skip, resume){
     (viewed ? '&folder=' + viewed : ''))      // it opens in the folder you are looking at
   if (!r?.id){ toast(r?.error === 'no_such_directory' ? 'no such directory: ' + (r.cwd||'') : "couldn't start that session"); return }
   hideOverlay(); await refresh()
+  if (nowView) await addToNow([r.id], { quiet: true })     // opened while looking at Now: it is something you are on now
   active = r.id; localStorage.setItem('oneterm-active', r.id); writeHash(r.id)
   viewTab(r.id)
   paintRail(); connect(r.id)
@@ -2373,6 +2534,7 @@ async function branchSession(id, { newTab = false } = {}){
       return
     }
     hideOverlay(); await refresh()
+    if (inNow(id)) await addToNow([r.id], { after: id, quiet: true })    // a branch of a Now tab is in Now, under its parent
     if (newTab){
       paintRail()
       /* Opened after an await, which Chrome allows for a few seconds after
@@ -3046,7 +3208,7 @@ function firstRun(){
 }
 ;(async () => {
   sendResize()
-  const [sk, pr, cv] = await Promise.all([api('/skills'), api('/projects'), api('/conversations'), groupsReady, foldersReady])
+  const [sk, pr, cv] = await Promise.all([api('/skills'), api('/projects'), api('/conversations'), groupsReady, foldersReady, nowReady])
   skills = sk ?? []; projects = pr ?? []; conversations = cv ?? []
   $('skillCount').textContent = String(skills.length)
   await refresh()
@@ -3068,6 +3230,10 @@ function firstRun(){
     viewed = F ? F.initialView({ link: link ? tabFolder(link) : undefined,
                                  saved: sessionStorage.getItem('oneterm-folder') ?? localStorage.getItem('oneterm-active-folder') ?? undefined,
                                  open: active ? tabFolder(active) : undefined }, folders) : ''
+    /* Back in Now if that is where this window (or the last one) was — unless a link names a tab
+       that is not in Now: the link is the instruction. */
+    const savedNow = (sessionStorage.getItem('oneterm-now') ?? localStorage.getItem('oneterm-active-now')) === '1'
+    nowView = savedNow && !!N && (!link || inNow(link))
     persistView()
     active = active ?? fallbackAfter(null) ?? sessions[0].id
     booted = true

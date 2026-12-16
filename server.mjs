@@ -41,6 +41,9 @@ import { validGroup, branchGroup } from './groups.mjs'
 // this same file from /folders.mjs), and the file the folder list lives in.
 import { validFolder, folderOf, fileTabs, dissolveFolder, brokenGroups, addFolder, renameFolder, deleteFolder, moveFolder, cleanName } from './folders.mjs'
 import { createFolderStore } from './folderstore.mjs'
+// Now: the tabs you are working on right now, a list of its own across folders (now.mjs, nowstore.mjs).
+import { addNow, dropNow, orderNow, validTab } from './now.mjs'
+import { createNowStore } from './nowstore.mjs'
 // The awake switch: reading pmset, and the exact commands its sudoers rule allows.
 import { parseSleepDisabled, pmsetArgs, PMSET, sudoersRule, rootInstallCommand, osascriptArgs } from './sleep.mjs'
 import { userInfo } from 'node:os'
@@ -406,6 +409,12 @@ async function sessionsCached() {
    path can be overridden so a test host never touches the real list. */
 const FOLDERS_FILE = process.env.ONETERM_FOLDERS_FILE || join(process.env.HOME, '.oneterm', 'folders.json')
 const folderStore = createFolderStore(FOLDERS_FILE)
+/* The Now list: a file too, for the same reason. Not a layout change — it moves
+   no tab and changes no folder — so it is not in LAYOUT_MUTATIONS, but its
+   writes still queue behind layoutWrite so two windows never interleave a
+   read-modify-write. */
+const NOW_FILE = process.env.ONETERM_NOW_FILE || join(process.env.HOME, '.oneterm', 'now.json')
+const nowStore = createNowStore(NOW_FILE)
 
 /* A layout change, at its start AND its end: a read that began before or
    during it is not cacheable. Only for what changes the layout — the status
@@ -1098,7 +1107,8 @@ const ALLOWED_ORIGINS = new Set([
 ])
 const MUTATIONS = new Set(['/new', '/kill', '/rename', '/reorder', '/drop', '/clientlog',
                            '/agent-event', '/branch', '/sleep/set', '/sleep/setup',
-                           '/file', '/folder/new', '/folder/rename', '/folder/delete', '/folder/reorder'])
+                           '/file', '/folder/new', '/folder/rename', '/folder/delete', '/folder/reorder',
+                           '/now/add', '/now/drop', '/now/order'])
 
 function guard(req, res) {
   if (!LOCAL_HOST.test(req.headers.host || '')) {
@@ -1134,7 +1144,7 @@ async function route(req, res) {
      for the pages already open. */
   if (p === '/sessions') {
     const data = await sessionsCached()
-    return json(res, url.searchParams.get('folders') === '1' ? { sessions: data, folders: folderStore.get() } : data)
+    return json(res, url.searchParams.get('folders') === '1' ? { sessions: data, folders: folderStore.get(), now: nowStore.get() } : data)
   }
   if (p === '/skills')   return json(res, await skillIndex())
   if (p === '/projects') return json(res, await readProjects())
@@ -1260,6 +1270,34 @@ async function route(req, res) {
       res.writeHead(404, {'content-type':'application/json'})
       return res.end(JSON.stringify({ error: String(e.message) }))
     }
+  }
+  /* ── Now ───────────────────────────────────────────────────────────────────
+     /now/add puts tabs at the top of Now, /now/drop takes them out (the tabs
+     stay open, in their folders), /now/order is a drag inside Now. Each names
+     only the tabs it is about and is worked out here on the list as it is now,
+     so a window with a list 1.5s old cannot undo another window's change. Ids
+     whose tab has gone are pruned on every write. */
+  if (p === '/now/add' || p === '/now/drop' || p === '/now/order') {
+    const ids = (url.searchParams.get('ids') || '').split(',').filter(Boolean)
+    if (!ids.length || !ids.every(validTab) || new Set(ids).size !== ids.length) return json(res, { error: 'bad_ids' }, 400)
+    const out = await layoutWrite(async () => {
+      const live = new Set((await listSessions()).map(s => s.id))
+      /* No tab at all is a failed read (tmux() answers '' on error), never "every tab
+         closed": pruning against it would empty Now. Refuse and change nothing. */
+      if (!live.size) return { error: 'no_tabs' }
+      const cur = nowStore.get()
+      // a drag made on a list another window has since changed: refused, the page re-reads
+      if (p === '/now/order' && !ids.every(id => cur.includes(id))) return { error: 'stale_order' }
+      const after = url.searchParams.get('after')
+      const next = p === '/now/add' ? addNow(cur, ids, live, validTab(after) ? after : null)
+                 : p === '/now/drop' ? dropNow(cur, ids, live)
+                 : orderNow(cur, ids, live)
+      if (p === '/now/add' && !ids.some(id => live.has(id))) return { error: 'no_such_tab' }
+      if (!next) return { ok: true, changed: false, now: cur }
+      await nowStore.save(next)
+      return { ok: true, changed: true, now: next }
+    })
+    return out.error ? json(res, out, 409) : json(res, out)
   }
   /* ── folders ───────────────────────────────────────────────────────────────
      The list is a file (folderStore); a tab's folder is its @oneterm_folder.
@@ -1585,6 +1623,7 @@ async function route(req, res) {
   const file = VENDOR[p] ? join(ROOT, 'node_modules', VENDOR[p])
              : p === '/groups.mjs' ? join(ROOT, 'groups.mjs')
              : p === '/folders.mjs' ? join(ROOT, 'folders.mjs')
+             : p === '/now.mjs' ? join(ROOT, 'now.mjs')
              : join(ROOT, 'public', (p === '/' ? 'index.html' : p).replace(/^\/+/, ''))
   try {
     const body = await readFile(file)
@@ -1757,6 +1796,7 @@ async function stampServerDefaults() {
 }
 
 await folderStore.load()
+await nowStore.load()
 server.listen(PORT, '127.0.0.1', async () => {
   await stampServerDefaults()
   await loadHookState()
