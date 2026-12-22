@@ -48,6 +48,13 @@ function trimEnd(url){
 
 const plain = t => t.replace(/[`*]+|(^|\s)_+|_+(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim()
 const wordy = t => /[\p{L}\p{N}]{2}/u.test(t)
+const onlyNumber = t => t !== '' && !/\p{L}/u.test(t)
+
+/* The words that come after a link: to the end of the sentence or table cell. */
+function following(after){
+  const t = plain(after.replace(/^[\s|)\]>"'`*.,;:–—-]+/, '').split(/\||(?<=[.!?])\s/)[0]).replace(/(^|[\s,]+)(and|or|&)$/i, '')
+  return !wordy(t) ? '' : t.length > NEAR_MAX ? t.slice(0, NEAR_MAX).replace(/\s+\S*$/, '') + '…' : t
+}
 
 /* What a bare address is about: the words that lead up to it on its line, or
    the ones after it when it comes first. Without this, four claude.ai
@@ -61,8 +68,7 @@ function nearby(before, after){
     if (t.length <= NEAR_MAX) return t
     return '…' + t.slice(-NEAR_MAX).replace(/^\S*\s+/, '')  // the words nearest the address
   }
-  t = plain(after.replace(/^[\s|)\]>"'`*.,;:–—-]+/, '').split(/\||(?<=[.!?])\s/)[0])
-  return wordy(t) ? (t.length > NEAR_MAX ? t.slice(0, NEAR_MAX).replace(/\s+\S*$/, '') + '…' : t) : ''
+  return following(after)
 }
 
 /** The links in one text, in order: [{ url, title, near }]. title is what a
@@ -83,13 +89,16 @@ export function linksOf(text){
       if (!/^https?:$/.test(u.protocol) || !(u.hostname.includes('.') || u.hostname === 'localhost' || u.hostname[0] === '[')) continue
       href = u.href
     } catch { continue }
-    const given = plain(m[1] ?? ''), title = /^https?:\/\//i.test(given) ? '' : given.slice(0, TITLE_MAX)
-    let near = ''
-    if (!title){
+    const given = plain(m[1] ?? '')
+    let title = /^https?:\/\//i.test(given) ? '' : given.slice(0, TITLE_MAX), near = ''
+    if (!title || onlyNumber(title)){
       // Its own line, and no further than the links either side of it.
       const from = Math.max(s.lastIndexOf('\n', m.index - 1) + 1, i ? all[i - 1].index + all[i - 1][0].length : 0)
       const nl = s.indexOf('\n', end), to = Math.min(nl < 0 ? s.length : nl, all[i + 1]?.index ?? s.length)
-      near = nearby(s.slice(Math.max(from, m.index - 400), m.index), s.slice(m[2] ? end + 1 : m.index + url.length, Math.min(to, end + 400)))
+      const after = s.slice(m[2] ? end + 1 : m.index + url.length, Math.min(to, end + 400))
+      // "[113308618](…) Sant Andreu, 84 m²": the number alone says nothing.
+      if (title) title = (title + ' ' + following(after)).trim()
+      else near = nearby(s.slice(Math.max(from, m.index - 400), m.index), after)
     }
     out.push({ url: href, title, near })
   }
@@ -108,7 +117,7 @@ export function addLinks(list, { you, at, text }){
     // description of it is kept over them, and one word of yours says nothing.
     const near = you ? had?.near || (words.includes(' ') ? words : '') : words || had?.near || ''
     list.links.delete(url)
-    list.links.set(url, { url, title: title || had?.title || '', near, at, you: you || had?.you === true })
+    list.links.set(url, { url, title: !title || (had?.title && onlyNumber(title)) ? had?.title || '' : title, near, at, you: you || had?.you === true })
     if (list.links.size > MAX_LINKS) list.links.delete(list.links.keys().next().value)
   }
 }

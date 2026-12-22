@@ -14,7 +14,10 @@ console.log('\nlinks in a conversation\n')
 eq(urls('see https://a.com/x and http://b.org/y?z=1#top'), ['https://a.com/x', 'http://b.org/y?z=1#top'], 'bare links, query and hash kept')
 eq(linksOf('[HubSpot scopes](https://docs.google.com/document/d/1Cz/edit). Each'),
   [{ url: 'https://docs.google.com/document/d/1Cz/edit', title: 'HubSpot scopes', near: '' }], 'a markdown link brings its title')
-eq(linksOf('| [112543425](https://www.idealista.com/en/inmueble/112543425/) Eixam |')[0].title, '112543425', 'inside a table')
+for (const [t, want] of [['| [1125](https://a.com/1125/) Eixample, 84 m² | €170k |', '1125 Eixample, 84 m²'], ['| [1125](https://a.com/1125/) | Gòtic | €338k |', '1125 Gòtic'],
+  ['- [1125](https://a.com/1125): **cash only**, no mortgage', '1125 cash only, no mortgage'], ['[1125](https://a.com/1125), [1126](https://a.com/1126)', '1125'],
+  ['[1125](https://a.com/1125) and [1126](https://a.com/1126) are the same flat.', '1125'],
+  ['| [Flat](https://a.com/1125/) Eixample |', 'Flat']]) eq(linksOf(t)[0].title, want, `a number brings its words: ${t}`)
 eq(linksOf('[**PR `#84`**](https://github.com/o/r/pull/84)')[0].title, 'PR #84', 'bold and code marks leave the title')
 eq(linksOf('[https://a.com/x](https://a.com/x)'), [{ url: 'https://a.com/x', title: '', near: '' }], 'an address used as its own title is no title')
 eq(linksOf('[a [b] c](https://a.com/x)')[0].title, 'a [b] c', 'brackets inside a title')
@@ -73,6 +76,8 @@ eq([writtenBy(claude('x', { isSidechain: true })), writtenBy(claude('x', { isApi
     'one row per link: last mention sets time and place, title and "you" are kept')
   add('The plan page is https://d.com/p', 3); add('merge it now https://d.com/p', 3, true); add('why https://e.com/', 3, true)
   eq(newestLinks(list).slice(-2).map(l => l.title), ['The plan page', ''], "Claude's description outlives your order; one word of yours is no title")
+  add('[77](https://e.com/) Balaídos flat', 3); add('see [77](https://e.com/).', 3)
+  eq(newestLinks(list).at(-1).title, '77 Balaídos flat', 'a bare number does not replace a better title')
   add('https://b.com/', 4)
   eq(list.links.size, 4, 'with and without the closing slash is one link')
   for (let i = 0; i < 130; i++) add('https://c.com/' + i, 5)

@@ -495,9 +495,9 @@ body.rail-dragging .grp > .sess:last-of-type::after{bottom:9px}
    top of the sheet explains how that stalls). Transform stays on the GPU. */
 .msgs{position:absolute;left:0;top:0;bottom:0;z-index:7;width:252px;display:flex;
   background:transparent;overflow:visible;pointer-events:none;opacity:0;
-  transform:translateX(-102%);
-  transition:transform 380ms cubic-bezier(.16,1,.3,1),opacity 220ms var(--ease)}
-.msgs.open{transform:none;opacity:1;pointer-events:auto}
+  transform:translateX(-102%);visibility:hidden;      /* closed, it is out of the Tab order too */
+  transition:transform 380ms cubic-bezier(.16,1,.3,1),opacity 220ms var(--ease),visibility 0s 380ms}
+.msgs.open{transform:none;opacity:1;pointer-events:auto;visibility:visible;transition-delay:0s}
 .msgwrap{position:relative;width:252px;height:100%;display:flex;flex-direction:column;
   background:color-mix(in srgb,var(--rail) 94%,transparent);
   -webkit-backdrop-filter:blur(16px) saturate(1.15);backdrop-filter:blur(16px) saturate(1.15);
@@ -535,16 +535,18 @@ body.rail-dragging .grp > .sess:last-of-type::after{bottom:9px}
   transition:opacity 180ms var(--ease),transform 280ms cubic-bezier(.16,1,.3,1)}
 .mrow.sel{background:var(--accent-soft)}
 .mrow.sel::before{opacity:1;transform:scaleY(1)}
-.mrow .mt{font-family:var(--mono);font-size:9px;letter-spacing:.02em;color:var(--faint);
+.mrow .mt{font-family:var(--mono);font-size:9px;letter-spacing:.02em;color:var(--sub);
   font-variant-numeric:tabular-nums;white-space:nowrap}
 .mrow.sel .mt{color:var(--accent)}
-.mrow .mp{font-size:12.5px;line-height:1.5;color:var(--muted);display:-webkit-box;
+.mrow .mp{font-size:12.5px;line-height:1.5;color:var(--name);display:-webkit-box;
   -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
 .mrow:hover .mp,.mrow.sel .mp{color:var(--ink)}
+.msglist .empty{color:var(--sub)}
 /* A link: what it is about, then its address, cut in the middle so the end
-   that tells two apart (a PR number, an id) is always there. */
+   that tells two apart (a PR number, an id) is always there. With nothing to
+   call it, the site is the title and the rest of the address goes under it. */
 .lrow{color:inherit;text-decoration:none}
-.lrow .mt i{display:block;margin-top:3px;font-style:normal;color:var(--sub)}
+.lrow .mt i{display:block;margin-top:3px;font-style:normal}
 .lrow:hover .mp{text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
 .lrow .mc{min-width:0}
 .lrow .la{display:flex;margin-top:2px;font-size:11px;line-height:1.4;color:var(--sub);white-space:nowrap}
@@ -772,7 +774,7 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
       <div class="msghead">
         <button type="button" class="msgtab" data-view="messages" aria-pressed="true">Messages</button>
         <button type="button" class="msgtab" data-view="links" aria-pressed="false">Links</button>
-        <button type="button" class="msgx" id="msgClose" title="Close">&#10005;</button>
+        <button type="button" class="msgx" id="msgClose" title="Close" aria-label="Close">&#10005;</button>
       </div>
       <div class="msglist" id="msgList"></div>
     </div>
@@ -965,7 +967,7 @@ let restorable = 0, restoreBusy = false       // snapshot tabs missing from the 
 let closedTabs = [], reopenBusy = false       // recently closed tabs (tabs.json closed list)
 let resumeTab = 'sessions'                    // Resume session sheet: conversations or Recently closed
 let msgsOpen = false, msgsFor = null, msgsList = [], msgsLoaded = false, msgsSelected = -1, msgsBusy = false, msgsReq = 0
-let msgsView = 'messages', linksList = [], linksReady = false   // the drawer's other side
+let msgsView = localStorage.getItem('oneterm-drawer') === 'links' ? 'links' : 'messages', linksList = [], linksReady = false   // the drawer's other side
 let msgsStick = true                            // open at the newest prompt, at the bottom of the list
 let msgsAtEnd = true                            // …and follow new ones until scrolled away from them
 let msgsJumpSeq = 0                             // jump generation
@@ -2856,10 +2858,15 @@ function showMsgView(view){
   if (view === msgsView) return
   cancelJump()
   msgsView = view; msgsStick = true
-  for (const b of document.querySelectorAll('.msgtab')) b.setAttribute('aria-pressed', b.dataset.view === view)
-  renderMessages()
+  localStorage.setItem('oneterm-drawer', view)
+  paintMsgTabs(); renderMessages()
+  $('msgList').classList.remove('in')            // the entrance is for opening; a switch is instant
+}
+function paintMsgTabs(){
+  for (const b of document.querySelectorAll('.msgtab')) b.setAttribute('aria-pressed', b.dataset.view === msgsView)
 }
 for (const b of document.querySelectorAll('.msgtab')) b.onclick = () => showMsgView(b.dataset.view)
+paintMsgTabs()
 /* Full prompt on hover: delayed a beat, fixed beside the row, stays while you
    move onto it (long prompts scroll inside), hides on leave/scroll/click. */
 function hideMsgPop(){
@@ -2904,25 +2911,32 @@ addEventListener('resize', () => {
   hideMsgPop()
   if (msgsOpen && msgsAtEnd) $('msgList').scrollTop = $('msgList').scrollHeight
 })
-/* An address as you would say it, in two parts: the row cuts the first one
-   short when it does not fit and always keeps the second. */
-function addressOf(url){
-  let t = url.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')
-  try { t = decodeURI(t) } catch {}
+/* An address as you would say it, and where the row may cut it: the first part
+   shortens when it does not fit, the second is always shown. */
+function readable(url){
+  const t = url.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')
+  try { return decodeURI(t) } catch { return t }
+}
+function cutMiddle(t){
   const slash = t.indexOf('/', Math.max(1, t.length - 18))
-  const cut = slash > 0 ? slash : Math.max(0, t.length - 8)
-  return [t.slice(0, cut), t.slice(cut)]
+  const at = slash > 0 ? slash : Math.max(0, t.length - 8)
+  return '<span>' + esc(t.slice(0, at)) + '</span><b>' + esc(t.slice(at)) + '</b>'
 }
-const linkRow = (l, i) => {
-  const [head, tail] = addressOf(l.url)
-  return '<a class="mrow lrow" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer" data-l="' + i + '" style="--d:' + Math.min(i, 12) + '">' +
+/* --d staggers the entrance from the newest row, which is where the list opens. */
+const stagger = (i, n) => '" style="--d:' + Math.min(n - 1 - i, 12) + '">'
+const linkRow = (l, i, all) => {
+  let title = l.title, address = readable(l.url)
+  if (!title){
+    const path = (address + '/').search(/[/?#]/)
+    title = address.slice(0, path); address = address.slice(path)
+  }
+  return '<a class="mrow lrow" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer" data-l="' + i + stagger(i, all.length) +
     '<span class="mt">' + esc(clockOf(l.at)) + (l.you ? '<i>you</i>' : '') + '</span>' +
-    '<span class="mc"><span class="mp">' + esc(l.title || head + tail) + '</span>' +
-    (l.title ? '<span class="la"><span>' + esc(head) + '</span><b>' + esc(tail) + '</b></span>' : '') + '</span></a>'
+    '<span class="mc"><span class="mp">' + esc(title) + '</span>' +
+    (address ? '<span class="la">' + cutMiddle(address) + '</span>' : '') + '</span></a>'
 }
-const messageRow = (m, i) =>
-  '<div class="mrow' + (m.i === msgsSelected ? ' sel' : '') + '" role="button" tabindex="0" data-i="' + m.i +
-    '" style="--d:' + Math.min(i, 12) + '">' +
+const messageRow = (m, i, all) =>
+  '<div class="mrow' + (m.i === msgsSelected ? ' sel' : '') + '" role="button" tabindex="0" data-i="' + m.i + stagger(i, all.length) +
     '<span class="mt">' + esc(clockOf(m.at)) + '</span>' +
     '<span class="mp">' + esc(m.preview) + '</span></div>'
 function renderMessages(){
