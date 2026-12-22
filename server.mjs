@@ -48,6 +48,9 @@ import { createNowStore } from './nowstore.mjs'
 // restored with one click (tabsnap.mjs + snapstore.mjs).
 import { updateSnapshot, missingSnapshotTabs, serializeSnapshot } from './tabsnap.mjs'
 import { createSnapStore } from './snapstore.mjs'
+// The Messages panel: the user's prompts from a Claude transcript, and the
+// matching used to stop Claude Code's scrollback on a clicked one.
+import { userMessageOf, previewOf, matchOf, normalizeForMatch, paneHasAnchor, MAX_MESSAGES } from './messages.mjs'
 // The awake switch: reading pmset, and the exact commands its sudoers rule allows.
 import { parseSleepDisabled, pmsetArgs, PMSET, sudoersRule, rootInstallCommand, osascriptArgs } from './sleep.mjs'
 import { userInfo } from 'node:os'
@@ -450,6 +453,163 @@ async function flushSnapshot(){
 }
 
 const restorableCount = live => missingSnapshotTabs(snapStore.get(), live).length
+
+/* ── Claude transcript prompts: the Messages panel + scroll-to ─────────────
+   The JSONL grows for days and some transcripts are hundreds of MB, so the
+   parsed user prompts are cached per file and only newly appended bytes are
+   read on the next ask. Only complete newline-terminated lines are decoded. */
+const transcriptCache = new Map()   // path -> { offset, pending: Buffer, messages: [{at, preview, anchor}] }
+
+async function transcriptMessages(path){
+  let cache = transcriptCache.get(path)
+  if (!cache){
+    cache = { offset: 0, pending: Buffer.alloc(0), messages: [] }
+    transcriptCache.set(path, cache)
+  }
+  let st
+  try { st = await stat(path) } catch { return cache.messages }
+  if (st.size < cache.offset){ cache.offset = 0; cache.pending = Buffer.alloc(0); cache.messages = [] }
+  if (st.size === cache.offset) return cache.messages
+  const fh = await open(path, 'r')
+  try {
+    let pos = cache.offset, pending = cache.pending
+    const end = st.size, CHUNK = 1 << 20
+    while (pos < end){
+      const buf = Buffer.allocUnsafe(Math.min(CHUNK, end - pos))
+      const { bytesRead } = await fh.read(buf, 0, buf.length, pos)
+      if (!bytesRead) break
+      pos += bytesRead
+      const data = pending.length ? Buffer.concat([pending, buf.subarray(0, bytesRead)]) : buf.subarray(0, bytesRead)
+      let start = 0, nl
+      while ((nl = data.indexOf(10, start)) >= 0){
+        const line = data.subarray(start, nl).toString('utf8')
+        start = nl + 1
+        if (!line.trim()) continue
+        // Cheap prefilter: most transcript lines are assistant/tool output,
+        // often huge. Only user records without a tool result can be prompts;
+        // skip the rest before JSON.parse on multi-hundred-MB transcripts.
+        if (!line.includes('"type":"user"') || line.includes('"tool_result"') ||
+            line.includes('"isSidechain":true')) continue
+        let obj
+        try { obj = JSON.parse(line) } catch { continue }
+        const m = userMessageOf(obj)
+        if (!m) continue
+        const { anchor, exact } = matchOf(m.text)
+        cache.messages.push({ at: m.at, preview: previewOf(m.text), anchor, exact })
+        if (cache.messages.length > MAX_MESSAGES)
+          cache.messages.splice(0, cache.messages.length - MAX_MESSAGES)
+      }
+      pending = Buffer.from(data.subarray(start))
+    }
+    cache.pending = pending
+    cache.offset = pos
+  } finally { await fh.close() }
+  return cache.messages
+}
+
+const sleepMs = ms => new Promise(r => setTimeout(r, ms))
+
+/* Claude Code's TUI handles the wheel itself (mouseTrackingMode "any"): an
+   SGR wheel report sent into the pane scrolls its own transcript view. We
+   send one wheel notch at a time and capture the pane, stopping the moment
+   the clicked message is on screen — no terminal-level guessing. */
+async function sendWheel(name, up, cols, rows, count = 1){
+  const x = Math.max(1, Math.floor(cols / 2)), y = Math.max(1, Math.floor(rows / 2))
+  const report = `\x1b[<${up ? 64 : 65};${x};${y}M`.repeat(count)
+  const hex = Buffer.from(report, 'latin1').toString('hex').match(/../g)
+  await tmux(['send-keys', '-t', name, '-H', ...hex])
+}
+
+/* Rows of the captured pane that are Claude Code's user-prompt lines (❯ …)
+   carrying this message's anchor. */
+function promptRows(pane, anchor, exact){
+  const out = [], lines = String(pane || '').split('\n')
+  for (let y = 0; y < lines.length; y++){
+    if (!lines[y].includes('❯')) continue
+    const norm = normalizeForMatch(lines[y])
+    if (exact ? norm === anchor : norm.startsWith(anchor)) out.push(y)
+  }
+  return out
+}
+
+/* How many lines the view moved between two captures (we send 4 wheel
+   reports per step, but read the real shift so a dropped report never
+   corrupts occurrence counting). */
+function scrollShift(a, b){
+  for (let s = 1; s <= 12; s++){
+    let score = 0
+    for (let i = 0; i + s < b.length && i < a.length; i++)
+      if (a[i].trim().length > 3 && a[i] === b[i + s]) score++
+    if (score >= 4) return s
+  }
+  return 4
+}
+
+async function scrollToAnchor(name, anchor, exact = false, targetRank = 1, unique = true){
+  if (!anchor) return { ok: false, error: 'message_not_visible', up: 0, down: 0 }
+  const size = (await tmux(['display-message', '-p', '-t', name, '#{pane_width} #{pane_height}']))
+    .trim().split(/\s+/).map(Number)
+  const cols = size[0] > 0 ? size[0] : 80, rows = size[1] > 0 ? size[1] : 24
+  const capture = () => tmux(['capture-pane', '-p', '-t', name])
+  let pane = await capture()
+  /* A unique anchor already on screen (we might be scrolled up) is the one
+     message; a repeated one — two "push" prompts — needs the full count
+     below so it cannot stop on the wrong occurrence. */
+  if (unique && paneHasAnchor(pane, anchor, exact)) return { ok: true, found: true, already: true }
+  /* If the view is already scrolled up, come back to the bottom first — the
+     "Jump to bottom" bar is Claude Code's own indicator of that state. */
+  let down = 0
+  while (pane.includes('Jump to bottom') && down < 480){
+    await sendWheel(name, false, cols, rows, 6)
+    down += 6
+    await sleepMs(30)
+    pane = await capture()
+  }
+  /* Scroll up from the bottom, assigning each matching prompt line its rank
+     from the newest: at the bottom the lowest match is rank 1, and every new
+     match entering from the top is the next older occurrence. Stop when the
+     clicked occurrence's rank is on screen. */
+  let prev = pane.split('\n')
+  let active = new Map()          // rank -> row in the current pane
+  let nextRank = 1
+  for (const y of promptRows(pane, anchor, exact).sort((a, b) => b - a)) active.set(nextRank++, y)
+  const targetVisible = () => {
+    for (const [rank, y] of active) if (rank === targetRank && y >= 0) return true
+    return false
+  }
+  if (targetVisible()) return { ok: true, found: true, down }
+  /* One wheel report is one scrolled line in Claude Code; batch 4 per capture
+     so a long transcript takes seconds, not a minute — the pane is ~30 lines
+     tall, so a message cannot slip between 4-line steps. */
+  let up = 0, same = 0
+  while (up < 3000){
+    await sendWheel(name, true, cols, rows, 4)
+    up += 4
+    await sleepMs(22)
+    pane = await capture()
+    const lines = pane.split('\n')
+    if (lines.join('\n') === prev.join('\n')){
+      if (++same >= 3) break
+      continue
+    }
+    same = 0
+    const shift = scrollShift(prev, lines)
+    const cur = new Set(promptRows(pane, anchor, exact))
+    const predicted = new Map()
+    for (const [rank, y] of active){
+      const ny = y + shift
+      if (cur.has(ny)) predicted.set(rank, ny)
+    }
+    const usedRows = new Set(predicted.values())
+    const fresh = [...cur].filter(y => !usedRows.has(y)).sort((a, b) => b - a)
+    for (const y of fresh) predicted.set(nextRank++, y)
+    active = predicted
+    prev = lines
+    if (targetVisible()) return { ok: true, found: true, up, down }
+  }
+  return { ok: false, error: 'message_not_visible', up, down }
+}
+let scrollChain = Promise.resolve()
 
 /* A layout change, at its start AND its end: a read that began before or
    during it is not cacheable. Only for what changes the layout — the status
@@ -1157,7 +1317,7 @@ const ALLOWED_ORIGINS = new Set([
 const MUTATIONS = new Set(['/new', '/kill', '/rename', '/reorder', '/drop', '/clientlog',
                            '/agent-event', '/branch', '/sleep/set', '/sleep/setup', '/accounts/add',
                            '/file', '/folder/new', '/folder/rename', '/folder/delete', '/folder/reorder',
-                           '/now/add', '/now/drop', '/now/order', '/restore', '/reopen'])
+                           '/now/add', '/now/drop', '/now/order', '/restore', '/reopen', '/scroll-to'])
 
 function guard(req, res) {
   if (!LOCAL_HOST.test(req.headers.host || '')) {
@@ -1202,6 +1362,36 @@ async function route(req, res) {
           now: nowStore.get(), restorable: restorableCount(data),
           closed: snapStore.get().closed.map(e => ({ key: e.key, label: e.label, cwd: e.cwd, cmd: e.cmd,
             provider: e.provider, account: e.account, folder: e.folder, closedAt: e.closedAt })) } : data)
+  }
+  if (p === '/messages') {
+    const id = url.searchParams.get('id') || ''
+    const live = await listSessions()
+    const s = live.find(x => x.id === id)
+    if (!s) return json(res, { error: 'no_such_session' }, 404)
+    if (s.cmd !== 'claude') return json(res, { messages: [] })
+    const transcript = hookState.get(id)?.transcript
+    if (!transcript) return json(res, { messages: [] })
+    const msgs = await transcriptMessages(transcript)
+    return json(res, { messages: msgs.map((m, i) => ({ i, at: m.at, preview: m.preview })) })
+  }
+  if (p === '/scroll-to') {
+    const id = url.searchParams.get('id') || ''
+    const idx = Number(url.searchParams.get('i'))
+    const live = await listSessions()
+    const s = live.find(x => x.id === id)
+    if (!s) return json(res, { error: 'no_such_session' }, 404)
+    if (s.cmd !== 'claude') return json(res, { error: 'not_claude' }, 400)
+    const transcript = hookState.get(id)?.transcript
+    if (!transcript) return json(res, { error: 'no_transcript' }, 404)
+    const msgs = await transcriptMessages(transcript)
+    const msg = Number.isInteger(idx) && idx >= 0 ? msgs[idx] : null
+    if (!msg) return json(res, { error: 'no_such_message' }, 404)
+    const sameKey = m => m.anchor === msg.anchor && m.exact === msg.exact
+    const sameCount = msgs.filter(sameKey).length
+    const targetRank = msgs.slice(idx).filter(sameKey).length
+    const run = () => scrollToAnchor(s.name, msg.anchor, msg.exact, targetRank, sameCount === 1)
+    const r = await (scrollChain = scrollChain.then(run, run))
+    return json(res, r)
   }
   if (p === '/skills')   return json(res, await skillIndex())
   if (p === '/projects') return json(res, await readProjects())

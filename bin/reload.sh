@@ -124,6 +124,15 @@ if ! node "$DIR/test/tabsnap.test.mjs" >/tmp/oneterm-tabsnap.log 2>&1; then
 fi
 echo "  tab snapshot tests pass ($(grep -c '✓' /tmp/oneterm-tabsnap.log) checks)"
 
+# Transcript prompts drive the Messages drawer and the scroll-to anchor match.
+if ! node "$DIR/test/messages.test.mjs" >/tmp/oneterm-messages.log 2>&1; then
+  echo
+  echo "✗ messages tests FAILED — NOT restarting."
+  sed 's/^/  /' /tmp/oneterm-messages.log | tail -25
+  exit 1
+fi
+echo "  messages tests pass ($(grep -c '✓' /tmp/oneterm-messages.log) checks)"
+
 # The awake switch writes a sudoers rule. A rule that drifts from the commands
 # the host sends makes the switch ask for a password; a broader one is a hole.
 if ! node "$DIR/test/sleep.test.mjs" >/tmp/oneterm-sleep.log 2>&1; then

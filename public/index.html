@@ -291,6 +291,14 @@ body.folder-dragging .chip{user-select:none;cursor:grabbing}
 .sess:hover .cp{opacity:1}
 .sess .cp:hover{color:var(--accent);background:var(--paper)}
 .sess .cp.done{opacity:1;color:var(--ok)}
+/* Open this session's messages drawer. Same quiet weight as the copy icon;
+   lit only while its drawer is open. */
+.sess .ms{flex:none;display:grid;place-items:center;width:13px;height:15px;margin-left:-5px;
+  border-radius:3px;color:var(--faint);cursor:pointer;font-style:normal;font-size:10px;
+  opacity:.7;transition:opacity var(--sp) var(--ease),color var(--sp) var(--ease),background var(--sp) var(--ease)}
+.sess .ms svg{width:10px;height:10px}
+.sess:hover .ms{opacity:1}
+.sess .ms:hover,.sess .ms.on{color:var(--accent);background:var(--paper);opacity:1}
 .sess .warn{flex:none;color:var(--warn);font-size:10px;font-style:normal}
 .sess .p{font-family:var(--mono);font-size:10px;color:var(--faint);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
@@ -458,7 +466,56 @@ body.rail-dragging .sess .x,body.rail-dragging .sess .br{opacity:0}
 .railbtn .k{margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--faint)}
 
 /* ── terminal ─────────────────────────────────────────────────────────────── */
-.work{flex:1 1 auto;min-height:0;display:flex}
+.work{position:relative;flex:1 1 auto;min-height:0;display:flex}
+/* ── messages drawer ────────────────────────────────────────────────────────
+   Slides out from under the rail's edge over the terminal instead of resizing
+   it: animating width relayouts xterm every frame (the rail comment at the
+   top of the sheet explains how that stalls). Transform stays on the GPU. */
+.msgs{position:absolute;left:0;top:0;bottom:0;z-index:7;width:252px;display:flex;
+  background:transparent;overflow:visible;pointer-events:none;opacity:0;
+  transform:translateX(-102%);
+  transition:transform 380ms cubic-bezier(.16,1,.3,1),opacity 220ms var(--ease)}
+.msgs.open{transform:none;opacity:1;pointer-events:auto}
+.msgwrap{position:relative;width:252px;height:100%;display:flex;flex-direction:column;
+  background:color-mix(in srgb,var(--rail) 94%,transparent);
+  -webkit-backdrop-filter:blur(16px) saturate(1.15);backdrop-filter:blur(16px) saturate(1.15);
+  box-shadow:22px 0 48px -30px rgba(0,0,0,.5)}
+.msgwrap::after{content:'';position:absolute;right:0;top:0;bottom:0;width:1px;
+  background:linear-gradient(180deg,transparent,var(--line2) 12%,var(--line2) 88%,transparent);
+  transform-origin:top;transform:scaleY(0);
+  transition:transform 480ms cubic-bezier(.16,1,.3,1) 60ms}
+.msgs.open .msgwrap::after{transform:scaleY(1)}
+.msghead{display:flex;align-items:center;gap:8px;padding:16px 10px 10px 16px;flex:none}
+.msgtitle{font-size:12px;font-weight:500;letter-spacing:.02em;color:var(--ink)}
+.msgcount{font-family:var(--mono);font-size:9.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.msgx{margin-left:auto;width:22px;height:22px;display:grid;place-items:center;border-radius:999px;
+  color:var(--faint);font-size:13px;line-height:1;
+  transition:background var(--sp) var(--ease),color var(--sp) var(--ease)}
+.msgx:hover{background:var(--raise);color:var(--ink)}
+.msglist{flex:1 1 auto;min-height:0;overflow-y:auto;padding:2px 8px 14px;
+  scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.msglist::-webkit-scrollbar{width:5px}
+.msglist::-webkit-scrollbar-thumb{background:var(--line2);border-radius:9px}
+.mrow{position:relative;display:grid;grid-template-columns:34px 1fr;column-gap:8px;align-items:baseline;
+  padding:8px 8px 8px 10px;border-radius:5px;cursor:pointer;
+  transition:background 160ms var(--ease),transform 220ms cubic-bezier(.16,1,.3,1)}
+.mrow:hover{background:var(--raise)}
+.mrow:active{transform:scale(.985)}
+.mrow:focus-visible{outline:1.5px solid var(--accent);outline-offset:-2px;border-radius:5px}
+.mrow::before{content:'';position:absolute;left:2px;top:10px;bottom:10px;width:2px;border-radius:2px;
+  background:var(--accent);opacity:0;transform:scaleY(.4);
+  transition:opacity 180ms var(--ease),transform 280ms cubic-bezier(.16,1,.3,1)}
+.mrow.sel{background:var(--accent-soft)}
+.mrow.sel::before{opacity:1;transform:scaleY(1)}
+.mrow .mt{font-family:var(--mono);font-size:9px;letter-spacing:.02em;color:var(--faint);
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.mrow.sel .mt{color:var(--accent)}
+.mrow .mp{font-size:12.5px;line-height:1.5;color:var(--muted);display:-webkit-box;
+  -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.mrow:hover .mp,.mrow.sel .mp{color:var(--ink)}
+.msgs.open .mrow{animation:mrowIn 380ms cubic-bezier(.16,1,.3,1) both;
+  animation-delay:calc(var(--d,0) * 18ms + 70ms)}
+@keyframes mrowIn{from{opacity:0;transform:translateX(-7px)}to{opacity:1;transform:none}}
 /* The terminal is the product; the reader is a guest. Below ~1180px the panel
    would squeeze Claude Code under 80 columns, so it becomes an overlay instead
    of stealing width. */
@@ -659,6 +716,15 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
 
 <div class="stack">
   <div class="work">
+  <aside class="msgs" id="msgs" aria-label="Messages">
+    <div class="msgwrap">
+      <div class="msghead">
+        <span class="msgtitle">Messages</span><span class="msgcount" id="msgCount"></span>
+        <button type="button" class="msgx" id="msgClose" title="Close messages">&#10005;</button>
+      </div>
+      <div class="msglist" id="msgList"></div>
+    </div>
+  </aside>
   <main>
     <div id="term"></div>
     <div class="dropzone"><span>Drop files to add their paths &mdash; <b>images, docs, screenshots</b></span></div>
@@ -844,6 +910,7 @@ let retry = 0, retryTimer = null, wantId = null
 let restorable = 0, restoreBusy = false       // snapshot tabs missing from the rail
 let closedTabs = [], reopenBusy = false       // recently closed tabs (tabs.json closed list)
 let resumeTab = 'sessions'                    // Resume session sheet: conversations or Recently closed
+let msgsOpen = false, msgsFor = null, msgsList = [], msgsLoaded = false, msgsSelected = -1, msgsBusy = false, msgsReq = 0
 /* Folders (folders.mjs, loaded below like groups.mjs). `folders` is the host's
    list, as of the last poll; `viewed` is the folder whose tabs the rail shows
    ('' is Main — a tab in no folder). The terminal is NOT tied to it: you can
@@ -1601,6 +1668,7 @@ const BRANCH_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" 
 const DROP_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" ' +
   'stroke-linecap="round"><circle cx="8" cy="8" r="5.75"/><path d="M5.25 8h5.5"/></svg>'
 /* Copy-the-session-id: two offset sheets, the glyph every app uses for copy. */
+const MSG_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.2 4.6h9.6M3.2 8h6.2M3.2 11.4h8.2"/></svg>'
 const COPY_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" ' +
   'stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>' +
   '<path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg>'
@@ -2265,6 +2333,7 @@ async function refresh(){
   sessions = list; folders = nextFolders; accounts = nextAccounts; nowIds = nextNow
   restorable = nextRestorable; closedTabs = nextClosed
   paintRestore()
+  syncMessages()
   if (changed && openSheet === 'palette' && paletteMode === 'resume' && resumeTab === 'closed') render()
   paintAccountPick()
   // the folder you were in is gone (deleted here or in another window): Main
@@ -2419,6 +2488,9 @@ function rowEl(s){
       (s.cmd === 'claude' && s.convId
         ? '<i class="cp' + (copiedId === s.id ? ' done' : '') + '">' +
           (copiedId === s.id ? '✓' : COPY_ICON) + '</i>' : '') +
+      (s.cmd === 'claude'
+        ? '<i class="ms' + (msgsOpen && msgsFor === s.id ? ' on' : '') +
+          '" title="messages in this session">' + MSG_ICON + '</i>' : '') +
       /* No word for the state: the dot already says it, in colour and in
          motion, and repeating it in text stole the room the session NAME
          needed — which is the one thing the dot cannot tell you. */
@@ -2436,7 +2508,7 @@ function rowEl(s){
        hand, and Chrome counts clicks by the OS, not per element — so
        confirming a branch also fired dblclick, which bubbled here and opened
        a rename, and renaming made refresh() skip the new tab entirely. */
-    if (e.target.closest('.br, .x, .cp, .nd')) return
+    if (e.target.closest('.br, .x, .cp, .nd, .ms')) return
     e.preventDefault(); e.stopPropagation(); startRename(el, s)
   }
   const cp = el.querySelector('.cp')
@@ -2455,6 +2527,8 @@ function rowEl(s){
       }, () => toast('the browser refused the clipboard — click the page and try again', 4000))
     }
   }
+  const ms = el.querySelector('.ms')
+  if (ms) ms.onclick = e => { e.stopPropagation(); toggleMessages(s.id) }
   el.dataset.id = s.id
   el.onpointerdown = e => beginDrag(e, el, s.id)
   const x = document.createElement('span')
@@ -2581,7 +2655,102 @@ async function switchTo(id, force = false){
   const a = activity.get(id); if (a){ a.doneUnseen = false; a.notified = false }
   viewTab(id)
   paintRail(); connect(id)
+  syncMessages()
 }
+
+/* ── messages drawer: the session's prompts, click to scroll Claude's own
+   transcript view back to one. Opens from the small list glyph on a Claude
+   row, anchored left beside the rail; animated on the GPU so the terminal
+   never relayouts. ──────────────────────────────────────────────────────── */
+const clockOf = ms => {
+  if (!ms) return ''
+  const d = new Date(ms)
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+}
+function toggleMessages(id){
+  if (msgsOpen && msgsFor === id && id === active){ closeMessages(); return }
+  if (id !== active) switchTo(id)
+  msgsOpen = true; msgsFor = null; msgsSelected = -1; msgsList = []; msgsLoaded = false; msgsReq++
+  $('msgs').classList.add('open')
+  renderMessages()
+  paintRail()
+  syncMessages()
+}
+function closeMessages(){
+  if (!msgsOpen) return
+  msgsOpen = false; msgsFor = null; msgsReq++; msgsBusy = false
+  $('msgs').classList.remove('open')
+  paintRail()
+}
+function syncMessages(){
+  if (!msgsOpen) return
+  const cur = sessions.find(x => x.id === active)
+  if (msgsFor !== active){
+    msgsFor = active; msgsSelected = -1; msgsList = []
+    msgsLoaded = !(cur && cur.cmd === 'claude')
+    msgsReq++
+    renderMessages()
+  }
+  if (cur && cur.cmd === 'claude') loadMessages(active)
+}
+async function loadMessages(id){
+  if (!id || id !== msgsFor || !msgsOpen) return
+  const req = ++msgsReq
+  const r = await api('/messages?id=' + encodeURIComponent(id))
+  if (req !== msgsReq || id !== msgsFor || !msgsOpen) return
+  const next = Array.isArray(r?.messages) ? r.messages : []
+  const changed = !msgsLoaded || next.length !== msgsList.length ||
+    next.some((m, i) => m.preview !== msgsList[i]?.preview || m.at !== msgsList[i]?.at)
+  msgsList = next; msgsLoaded = true
+  if (changed) renderMessages()
+}
+function renderMessages(){
+  const box = $('msgList'), cur = sessions.find(x => x.id === active)
+  $('msgCount').textContent = msgsList.length ? String(msgsList.length) : ''
+  if (!msgsLoaded){ box.innerHTML = '<div class="empty">Loading…</div>'; return }
+  if (!cur || cur.cmd !== 'claude'){
+    box.innerHTML = '<div class="empty">Messages are for Claude sessions.</div>'; return
+  }
+  if (!msgsList.length){
+    box.innerHTML = '<div class="empty">No messages yet.<br>Your prompts will appear here.</div>'; return
+  }
+  box.innerHTML = msgsList.map((m, i) =>
+    '<div class="mrow' + (i === msgsSelected ? ' sel' : '') + '" role="button" tabindex="0" data-i="' + i +
+      '" style="--d:' + Math.min(i, 12) + '" title="Jump to this message">' +
+      '<span class="mt">' + esc(clockOf(m.at)) + '</span>' +
+      '<span class="mp">' + esc(m.preview) + '</span></div>').join('')
+  for (const el of box.children){
+    if (!el.dataset || el.dataset.i === undefined) continue
+    el.onclick = () => jumpToMessage(Number(el.dataset.i))
+    el.onkeydown = e => {
+      if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); jumpToMessage(Number(el.dataset.i)) }
+    }
+  }
+}
+async function jumpToMessage(i){
+  if (msgsBusy || !msgsFor) return
+  msgsSelected = i
+  const box = $('msgList')
+  for (const el of box.children)
+    if (el.dataset && el.dataset.i !== undefined)
+      el.classList.toggle('sel', Number(el.dataset.i) === i)
+  box.children[i]?.scrollIntoView({ block: 'nearest' })
+  msgsBusy = true
+  try {
+    const r = await post('/scroll-to?id=' + encodeURIComponent(msgsFor) + '&i=' + i)
+    if (!r?.found) toast(
+      r?.error === 'no_transcript' ? 'This tab has no transcript yet'
+      : r?.error === 'message_not_visible' ? "Couldn't find that message in the scrollback"
+      : "Couldn't scroll to that message", 3600)
+  } finally { msgsBusy = false }
+}
+$('msgClose').onclick = closeMessages
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' && msgsOpen && !openSheet && !fmenu && !fsureFor && !renaming){
+    e.preventDefault(); closeMessages()
+  }
+})
+
 async function newSession(cmd, cwd, skip, resume){
   const account = cmd === 'claude' ? pickedAccount() : ''
   const r = await post('/new?cmd=' + cmd + '&cwd=' + encodeURIComponent(cwd || '') +

@@ -140,6 +140,14 @@ closed, its folder and cwd. Click a row to reopen it with its saved folder,
 account and conversation, or **Reopen all**. Resuming that conversation another
 way removes it from the list.
 
+## Messages drawer
+
+On a Claude tab (DeepSeek included), the small list glyph on the session row
+opens a panels beside the rail listing your prompts from that session's
+Claude Code transcript, oldest first. Clicking one drives Claude Code's own
+scrollback with wheel reports until that message is on screen. Shell and
+non-Claude tabs have no drawer.
+
 ## More than one Claude account
 
 To spend a second subscription, open the new-tab sheet, click **Claude ▾** and
