@@ -50,7 +50,7 @@ import { updateSnapshot, missingSnapshotTabs, serializeSnapshot } from './tabsna
 import { createSnapStore } from './snapstore.mjs'
 // The Messages panel: the user's prompts from a Claude transcript, and the
 // matching used to stop Claude Code's scrollback on a clicked one.
-import { userMessageOf, previewOf, matchOf, normalizeForMatch, paneHasAnchor, MAX_MESSAGES } from './messages.mjs'
+import { userMessageOf, previewOf, matchOf, normalizeForMatch, paneHasAnchor, promptLines, MAX_MESSAGES } from './messages.mjs'
 // The awake switch: reading pmset, and the exact commands its sudoers rule allows.
 import { parseSleepDisabled, pmsetArgs, PMSET, sudoersRule, rootInstallCommand, osascriptArgs } from './sleep.mjs'
 import { userInfo } from 'node:os'
@@ -458,18 +458,21 @@ const restorableCount = live => missingSnapshotTabs(snapStore.get(), live).lengt
    The JSONL grows for days and some transcripts are hundreds of MB, so the
    parsed user prompts are cached per file and only newly appended bytes are
    read on the next ask. Only complete newline-terminated lines are decoded. */
-const transcriptCache = new Map()   // path -> { offset, pending: Buffer, messages: [{at, preview, anchor}] }
+const transcriptCache = new Map()   // path -> { offset, pending: Buffer, messages, total }
+const transcriptLocks = new Map()   // path -> in-flight promise (one reader per file)
 
-async function transcriptMessages(path){
+async function readTranscriptMessages(path){
   let cache = transcriptCache.get(path)
   if (!cache){
-    cache = { offset: 0, pending: Buffer.alloc(0), messages: [] }
+    cache = { offset: 0, pending: Buffer.alloc(0), messages: [], total: 0 }
     transcriptCache.set(path, cache)
   }
   let st
-  try { st = await stat(path) } catch { return cache.messages }
-  if (st.size < cache.offset){ cache.offset = 0; cache.pending = Buffer.alloc(0); cache.messages = [] }
-  if (st.size === cache.offset) return cache.messages
+  try { st = await stat(path) } catch { return cache }
+  if (st.size < cache.offset){
+    cache.offset = 0; cache.pending = Buffer.alloc(0); cache.messages = []; cache.total = 0
+  }
+  if (st.size === cache.offset) return cache
   const fh = await open(path, 'r')
   try {
     let pos = cache.offset, pending = cache.pending
@@ -495,6 +498,7 @@ async function transcriptMessages(path){
         const m = userMessageOf(obj)
         if (!m) continue
         const { anchor, exact } = matchOf(m.text)
+        cache.total++
         cache.messages.push({ at: m.at, preview: previewOf(m.text), anchor, exact })
         if (cache.messages.length > MAX_MESSAGES)
           cache.messages.splice(0, cache.messages.length - MAX_MESSAGES)
@@ -504,7 +508,41 @@ async function transcriptMessages(path){
     cache.pending = pending
     cache.offset = pos
   } finally { await fh.close() }
-  return cache.messages
+  return cache
+}
+
+/* Serialize readers of the same transcript: two concurrent first opens would
+   otherwise both read from offset 0 and append every prompt twice. */
+async function transcriptMessages(path){
+  const prev = transcriptLocks.get(path) ?? Promise.resolve()
+  const run = prev.catch(() => {}).then(() => readTranscriptMessages(path))
+  transcriptLocks.set(path, run)
+  try { return await run }
+  finally { if (transcriptLocks.get(path) === run) transcriptLocks.delete(path) }
+}
+
+/* The transcript can be found even when the hook state has not reported it
+   yet (or agent-state.json was lost): fall back to Claude Code's own project
+   folder named after the conversation id. */
+async function transcriptPathFor(id, convId){
+  const hs = hookState.get(id)?.transcript
+  if (hs) return hs
+  if (!convId) return null
+  const root = join(HOME, '.claude', 'projects')
+  try {
+    for (const d of await readdir(root)){
+      const p = join(root, d, `${convId}.jsonl`)
+      if (await exists(p)) return p
+    }
+  } catch {}
+  return null
+}
+
+async function transcriptForSession(id){
+  const hs = hookState.get(id)?.transcript
+  if (hs) return hs
+  const s = (await sessionsCached()).find(x => x.id === id)
+  return transcriptPathFor(id, s?.convId)
 }
 
 const sleepMs = ms => new Promise(r => setTimeout(r, ms))
@@ -523,13 +561,12 @@ async function sendWheel(name, up, cols, rows, count = 1){
 /* Rows of the captured pane that are Claude Code's user-prompt lines (❯ …)
    carrying this message's anchor. */
 function promptRows(pane, anchor, exact){
-  const out = [], lines = String(pane || '').split('\n')
-  for (let y = 0; y < lines.length; y++){
-    if (!lines[y].includes('❯')) continue
-    const norm = normalizeForMatch(lines[y])
-    if (exact ? norm === anchor : norm.startsWith(anchor)) out.push(y)
-  }
-  return out
+  return promptLines(pane)
+    .filter(({ line }) => {
+      const norm = normalizeForMatch(line)
+      return exact ? norm === anchor : norm.startsWith(anchor)
+    })
+    .map(x => x.row)
 }
 
 /* How many lines the view moved between two captures (we send 4 wheel
@@ -551,20 +588,30 @@ async function scrollToAnchor(name, anchor, exact = false, targetRank = 1, uniqu
     .trim().split(/\s+/).map(Number)
   const cols = size[0] > 0 ? size[0] : 80, rows = size[1] > 0 ? size[1] : 24
   const capture = () => tmux(['capture-pane', '-p', '-t', name])
+  let up = 0, down = 0
+  const myGen = scrollCancelGen
+  const cancelled = () => scrollCancelGen !== myGen
   let pane = await capture()
   /* A unique anchor already on screen (we might be scrolled up) is the one
      message; a repeated one — two "push" prompts — needs the full count
      below so it cannot stop on the wrong occurrence. */
   if (unique && paneHasAnchor(pane, anchor, exact)) return { ok: true, found: true, already: true }
   /* If the view is already scrolled up, come back to the bottom first — the
-     "Jump to bottom" bar is Claude Code's own indicator of that state. */
-  let down = 0
-  while (pane.includes('Jump to bottom') && down < 480){
-    await sendWheel(name, false, cols, rows, 6)
-    down += 6
-    await sleepMs(30)
-    pane = await capture()
+     "Jump to bottom" bar is Claude Code's own indicator of that state. Never
+     start rank counting from a mid-scroll view. */
+  let sameDown = 0, lastDown = pane
+  while (pane.includes('Jump to bottom')){
+    if (cancelled()) return { ok: false, error: 'cancelled', up, down }
+    if (down >= 20000) return { ok: false, error: 'not_at_bottom', up, down }
+    await sendWheel(name, false, cols, rows, 8)
+    down += 8
+    await sleepMs(25)
+    const nextPane = await capture()
+    if (nextPane === lastDown){ if (++sameDown >= 3) break }
+    else { sameDown = 0; lastDown = nextPane }
+    pane = nextPane
   }
+  if (pane.includes('Jump to bottom')) return { ok: false, error: 'not_at_bottom', up, down }
   /* Scroll up from the bottom, assigning each matching prompt line its rank
      from the newest: at the bottom the lowest match is rank 1, and every new
      match entering from the top is the next older occurrence. Stop when the
@@ -578,13 +625,16 @@ async function scrollToAnchor(name, anchor, exact = false, targetRank = 1, uniqu
     return false
   }
   if (targetVisible()) return { ok: true, found: true, down }
-  /* One wheel report is one scrolled line in Claude Code; batch 4 per capture
+  /* One wheel report is one scrolled line in Claude Code; batch 8 per capture
      so a long transcript takes seconds, not a minute — the pane is ~30 lines
-     tall, so a message cannot slip between 4-line steps. */
-  let up = 0, same = 0
-  while (up < 3000){
-    await sendWheel(name, true, cols, rows, 4)
-    up += 4
+     tall, so a message cannot slip between 8-line steps. Bound by both lines
+     and wall time, and honor a cancel from the drawer closing. */
+  let same = 0
+  const started = Date.now()
+  while (up < 6000 && Date.now() - started < 15000){
+    if (cancelled()) return { ok: false, error: 'cancelled', up, down }
+    await sendWheel(name, true, cols, rows, 8)
+    up += 8
     await sleepMs(22)
     pane = await capture()
     const lines = pane.split('\n')
@@ -610,6 +660,7 @@ async function scrollToAnchor(name, anchor, exact = false, targetRank = 1, uniqu
   return { ok: false, error: 'message_not_visible', up, down }
 }
 let scrollChain = Promise.resolve()
+let scrollCancelGen = 0
 
 /* A layout change, at its start AND its end: a read that began before or
    during it is not cacheable. Only for what changes the layout — the status
@@ -1317,7 +1368,7 @@ const ALLOWED_ORIGINS = new Set([
 const MUTATIONS = new Set(['/new', '/kill', '/rename', '/reorder', '/drop', '/clientlog',
                            '/agent-event', '/branch', '/sleep/set', '/sleep/setup', '/accounts/add',
                            '/file', '/folder/new', '/folder/rename', '/folder/delete', '/folder/reorder',
-                           '/now/add', '/now/drop', '/now/order', '/restore', '/reopen', '/scroll-to'])
+                           '/now/add', '/now/drop', '/now/order', '/restore', '/reopen', '/scroll-to', '/scroll-cancel'])
 
 function guard(req, res) {
   if (!LOCAL_HOST.test(req.headers.host || '')) {
@@ -1365,25 +1416,24 @@ async function route(req, res) {
   }
   if (p === '/messages') {
     const id = url.searchParams.get('id') || ''
-    const live = await listSessions()
-    const s = live.find(x => x.id === id)
+    const s = (await listSessions()).find(x => x.id === id)
     if (!s) return json(res, { error: 'no_such_session' }, 404)
-    if (s.cmd !== 'claude') return json(res, { messages: [] })
-    const transcript = hookState.get(id)?.transcript
-    if (!transcript) return json(res, { messages: [] })
-    const msgs = await transcriptMessages(transcript)
-    return json(res, { messages: msgs.map((m, i) => ({ i, at: m.at, preview: m.preview })) })
+    if (s.cmd !== 'claude') return json(res, { messages: [], total: 0 })
+    const transcript = await transcriptForSession(id)
+    if (!transcript) return json(res, { messages: [], total: 0 })
+    const cache = await transcriptMessages(transcript)
+    return json(res, { messages: cache.messages.map((m, i) => ({ i, at: m.at, preview: m.preview })),
+                        total: cache.total })
   }
   if (p === '/scroll-to') {
     const id = url.searchParams.get('id') || ''
     const idx = Number(url.searchParams.get('i'))
-    const live = await listSessions()
-    const s = live.find(x => x.id === id)
+    const s = (await listSessions()).find(x => x.id === id)
     if (!s) return json(res, { error: 'no_such_session' }, 404)
     if (s.cmd !== 'claude') return json(res, { error: 'not_claude' }, 400)
-    const transcript = hookState.get(id)?.transcript
+    const transcript = await transcriptForSession(id)
     if (!transcript) return json(res, { error: 'no_transcript' }, 404)
-    const msgs = await transcriptMessages(transcript)
+    const { messages: msgs } = await transcriptMessages(transcript)
     const msg = Number.isInteger(idx) && idx >= 0 ? msgs[idx] : null
     if (!msg) return json(res, { error: 'no_such_message' }, 404)
     const sameKey = m => m.anchor === msg.anchor && m.exact === msg.exact
@@ -1392,6 +1442,10 @@ async function route(req, res) {
     const run = () => scrollToAnchor(s.name, msg.anchor, msg.exact, targetRank, sameCount === 1)
     const r = await (scrollChain = scrollChain.then(run, run))
     return json(res, r)
+  }
+  if (p === '/scroll-cancel') {
+    scrollCancelGen++
+    return json(res, { ok: true })
   }
   if (p === '/skills')   return json(res, await skillIndex())
   if (p === '/projects') return json(res, await readProjects())

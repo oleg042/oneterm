@@ -912,6 +912,7 @@ let closedTabs = [], reopenBusy = false       // recently closed tabs (tabs.json
 let resumeTab = 'sessions'                    // Resume session sheet: conversations or Recently closed
 let msgsOpen = false, msgsFor = null, msgsList = [], msgsLoaded = false, msgsSelected = -1, msgsBusy = false, msgsReq = 0
 let msgsStick = true                            // open at the newest prompt, at the bottom of the list
+let msgsTotal = 0, msgsJumpSeq = 0              // server-side prompt count (cap-aware) / jump generation
 /* Folders (folders.mjs, loaded below like groups.mjs). `folders` is the host's
    list, as of the last poll; `viewed` is the folder whose tabs the rail shows
    ('' is Main — a tab in no folder). The terminal is NOT tied to it: you can
@@ -2668,10 +2669,15 @@ const clockOf = ms => {
   const d = new Date(ms)
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
 }
+function cancelJump(){
+  msgsJumpSeq++
+  if (msgsBusy){ msgsBusy = false; post('/scroll-cancel') }
+}
 function toggleMessages(id){
   if (msgsOpen && msgsFor === id && id === active){ closeMessages(); return }
+  cancelJump()
   if (id !== active) switchTo(id)
-  msgsOpen = true; msgsFor = null; msgsSelected = -1; msgsList = []; msgsLoaded = false; msgsReq++
+  msgsOpen = true; msgsFor = null; msgsSelected = -1; msgsList = []; msgsTotal = 0; msgsLoaded = false; msgsReq++
   msgsStick = true
   $('msgs').classList.add('open')
   renderMessages()
@@ -2680,7 +2686,8 @@ function toggleMessages(id){
 }
 function closeMessages(){
   if (!msgsOpen) return
-  msgsOpen = false; msgsFor = null; msgsReq++; msgsBusy = false
+  cancelJump()
+  msgsOpen = false; msgsFor = null; msgsReq++
   $('msgs').classList.remove('open')
   paintRail()
 }
@@ -2688,7 +2695,8 @@ function syncMessages(){
   if (!msgsOpen) return
   const cur = sessions.find(x => x.id === active)
   if (msgsFor !== active){
-    msgsFor = active; msgsSelected = -1; msgsList = []; msgsStick = true
+    cancelJump()
+    msgsFor = active; msgsSelected = -1; msgsList = []; msgsTotal = 0; msgsStick = true
     msgsLoaded = !(cur && cur.cmd === 'claude')
     msgsReq++
     renderMessages()
@@ -2701,6 +2709,7 @@ async function loadMessages(id){
   const r = await api('/messages?id=' + encodeURIComponent(id))
   if (req !== msgsReq || id !== msgsFor || !msgsOpen) return
   const next = Array.isArray(r?.messages) ? r.messages : []
+  msgsTotal = Number.isFinite(r?.total) ? r.total : next.length
   const changed = !msgsLoaded || next.length !== msgsList.length ||
     next.some((m, i) => m.preview !== msgsList[i]?.preview || m.at !== msgsList[i]?.at)
   msgsList = next; msgsLoaded = true
@@ -2708,7 +2717,8 @@ async function loadMessages(id){
 }
 function renderMessages(){
   const box = $('msgList'), cur = sessions.find(x => x.id === active)
-  $('msgCount').textContent = msgsList.length ? String(msgsList.length) : ''
+  $('msgCount').textContent = msgsList.length
+    ? (msgsTotal > msgsList.length ? msgsList.length + ' of ' + msgsTotal : String(msgsList.length)) : ''
   if (!msgsLoaded){ box.innerHTML = '<div class="empty">Loading…</div>'; return }
   if (!cur || cur.cmd !== 'claude'){
     box.innerHTML = '<div class="empty">Messages are for Claude sessions.</div>'; return
@@ -2733,6 +2743,7 @@ function renderMessages(){
 }
 async function jumpToMessage(i){
   if (msgsBusy || !msgsFor) return
+  const id = msgsFor, seq = ++msgsJumpSeq
   msgsSelected = i
   const box = $('msgList')
   for (const el of box.children)
@@ -2741,12 +2752,14 @@ async function jumpToMessage(i){
   box.children[i]?.scrollIntoView({ block: 'nearest' })
   msgsBusy = true
   try {
-    const r = await post('/scroll-to?id=' + encodeURIComponent(msgsFor) + '&i=' + i)
-    if (!r?.found) toast(
+    const r = await post('/scroll-to?id=' + encodeURIComponent(id) + '&i=' + i)
+    if (seq !== msgsJumpSeq || !msgsOpen || msgsFor !== id) return
+    if (!r?.found && r?.error !== 'cancelled') toast(
       r?.error === 'no_transcript' ? 'This tab has no transcript yet'
       : r?.error === 'message_not_visible' ? "Couldn't find that message in the scrollback"
+      : r?.error === 'not_at_bottom' ? "Couldn't get back to the bottom of the scrollback"
       : "Couldn't scroll to that message", 3600)
-  } finally { msgsBusy = false }
+  } finally { if (seq === msgsJumpSeq) msgsBusy = false }
 }
 $('msgClose').onclick = closeMessages
 /* Anywhere outside the drawer (terminal, other rail rows, folder chips)

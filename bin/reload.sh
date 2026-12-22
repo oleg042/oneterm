@@ -133,6 +133,15 @@ if ! node "$DIR/test/messages.test.mjs" >/tmp/oneterm-messages.log 2>&1; then
 fi
 echo "  messages tests pass ($(grep -c '✓' /tmp/oneterm-messages.log) checks)"
 
+# The /messages and /scroll-to routes themselves, on an isolated host.
+if ! node "$DIR/test/e2e-messages.mjs" >/tmp/oneterm-e2e-messages.log 2>&1; then
+  echo
+  echo "✗ messages route e2e FAILED — NOT restarting."
+  sed 's/^/  /' /tmp/oneterm-e2e-messages.log | tail -25
+  exit 1
+fi
+echo "  messages route e2e pass ($(grep -c '✓' /tmp/oneterm-e2e-messages.log) checks)"
+
 # The awake switch writes a sudoers rule. A rule that drifts from the commands
 # the host sends makes the switch ask for a password; a broader one is a hole.
 if ! node "$DIR/test/sleep.test.mjs" >/tmp/oneterm-sleep.log 2>&1; then

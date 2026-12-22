@@ -1,7 +1,7 @@
 /* Transcript prompts → the Messages panel and scroll-to matching.
  *   node test/messages.test.mjs
  */
-import { userMessageOf, previewOf, anchorOf, matchOf, normalizeForMatch, paneHasAnchor, MAX_MESSAGES } from '../messages.mjs'
+import { userMessageOf, previewOf, anchorOf, matchOf, normalizeForMatch, paneHasAnchor, promptLines, MAX_MESSAGES } from '../messages.mjs'
 
 let pass = 0, fail = 0
 const ok  = m => { console.log(`  \x1b[32m✓\x1b[0m ${m}`); pass++ }
@@ -29,6 +29,8 @@ eq(userMessageOf({ type: 'user', message: { content: '<local-command-stdout>Comp
   'local command output is skipped')
 eq(userMessageOf({ type: 'user', message: { content: '[Request interrupted by user]' } }), null,
   'the interrupt marker is skipped')
+eq(userMessageOf({ type: 'user', message: { content: 'This session is being continued from a previous conversation that ran out of context.' } }),
+  null, 'a compaction summary is not a user prompt')
 eq(userMessageOf({ type: 'user', role: 'user', message: { content: 'ok' } }).text, 'ok', 'a record without timestamp still works')
 
 eq(previewOf('  hello   world \n second line'), 'hello world second line', 'preview is one line, whitespace collapsed')
@@ -55,6 +57,32 @@ eq(paneHasAnchor('❯ all testd and shipped?', 'alltestdandshipped', false), tru
 eq(matchOf('stop'), { anchor: 'stop', exact: true }, 'short messages are exact matches')
 eq(matchOf('a much longer message that goes past the anchor limit of forty alnum chars').exact, false,
   'long messages match by prefix')
+
+// ── prompt-line detection: leading glyph only, composer excluded ──
+{
+  const pane = [
+    '❯ how many hours',
+    '  assistant prose quoting ❯ push mid-line',
+    '❯ push',
+    '──────────────────────────────────────',
+    '❯ push',
+    '──────────────────────────────────────',
+    '  status line',
+  ].join('\n')
+  const lines = promptLines(pane)
+  eq(lines.map(x => x.row), [0, 2], 'only leading-❯ lines, and not the composer between the rules')
+  eq(paneHasAnchor(pane, 'push', true), true, 'the real prompt line matches')
+  const composerOnly = [
+    '❯ real prompt',
+    '──────────────────────────────────────',
+    '❯ push',
+    '──────────────────────────────────────',
+    '  status line',
+  ].join('\n')
+  eq(paneHasAnchor(composerOnly, 'push', true), false, 'typed composer text is not a prompt')
+  const proseOnly = 'assistant wrote ❯ push here'
+  eq(paneHasAnchor(proseOnly, 'push', true), false, 'mid-line ❯ in output is not a prompt')
+}
 eq(anchorOf('Lets build this <pasted_content id="463e"> 1. Known buying roles'), 'letsbuildthis',
   'pasted content is left out of the anchor: Claude Code hides it in scrollback')
 eq(anchorOf('<pasted_content id="1">only pasted body'), 'onlypastedbody', 'a paste-only prompt still has an anchor')

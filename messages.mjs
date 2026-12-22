@@ -38,6 +38,7 @@ export function userMessageOf(record){
   // slash-command wrappers, compact/local stdout, artifact context, and the
   // interrupt marker from pressing Esc.
   if (/^\[Request interrupted by user/.test(text)) return null
+  if (/^This session is being continued from a previous conversation/.test(text)) return null
   if (/^<(?:local-command|command-name|command-message|command-args|system-reminder|artifact-content|bash-(?:stdout|stderr|input))\b/i.test(text))
     return null
   const at = Date.parse(record.timestamp || '') || 0
@@ -68,13 +69,28 @@ export function matchOf(text){
 }
 export const anchorOf = text => matchOf(text).anchor
 
+/** The rendered user-prompt lines in a captured pane: a leading `❯` only
+ *  (prose or tool output quoting one is not a prompt), and not the input
+ *  composer sitting between the two bottom rules. */
+export function promptLines(pane){
+  const lines = String(pane || '').split('\n')
+  let lastRule = -1
+  for (let i = 0; i < lines.length; i++)
+    if (/^[─━-]{10,}\s*$/.test(lines[i].trim())) lastRule = i
+  const out = []
+  for (let i = 0; i < lines.length; i++){
+    if (i === lastRule - 1) continue
+    if (!/^\s*❯/.test(lines[i])) continue
+    out.push({ row: i, line: lines[i] })
+  }
+  return out
+}
+
 /** Does the visible pane show a user-prompt line (❯ …) carrying this anchor? */
 export function paneHasAnchor(pane, anchor, exact = false){
   if (!anchor) return false
-  for (const line of String(pane || '').split('\n')){
-    if (!line.includes('❯')) continue
+  return promptLines(pane).some(({ line }) => {
     const norm = normalizeForMatch(line)
-    if (exact ? norm === anchor : norm.startsWith(anchor)) return true
-  }
-  return false
+    return exact ? norm === anchor : norm.startsWith(anchor)
+  })
 }
