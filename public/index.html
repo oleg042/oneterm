@@ -645,7 +645,6 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
       <button class="railbtn" id="resumeBtn"><i class="g">&#8635;</i><span>Resume session</span></button>
     <div class="iconrow">
       <button class="ico restore" id="restoreBtn" hidden title="Restore tabs"><span>&#8634;</span><em id="restoreCount"></em></button>
-      <button class="ico" id="closedBtn" title="Recently closed">&#8630;</button>
       <button class="ico" id="themeBtn" title="Light / dark">&#9680;</button>
       <button class="ico" id="soundBtn" title="Sound">&#9834;</button>
       <button class="awake" id="awakeBtn" hidden><i></i><span>awake</span></button>
@@ -695,6 +694,14 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
       <span style="flex:1"></span>
       <span style="font-size:11px;color:var(--faint)" id="skillTabCount"></span>
     </div>
+    <div class="opts" id="resumeTabs" hidden>
+      <div class="seg" id="resumeseg">
+        <button type="button" data-tab="sessions" aria-pressed="true">Sessions</button>
+        <button type="button" data-tab="closed" aria-pressed="false">Recently closed</button>
+      </div>
+      <span style="flex:1"></span>
+      <button type="button" class="closedall" id="reopenAllBtn" hidden>Reopen all</button>
+    </div>
     <div class="opts" id="resumeAccount" hidden>
       <span style="font-size:12px;color:var(--muted)">Resume on</span>
       <div class="seg"><button type="button" id="resumeAcctBtn" aria-haspopup="menu">Main &#9662;</button></div>
@@ -713,18 +720,6 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
       <button type="button" id="fsCancel">Cancel</button>
       <button type="button" id="fsGo" class="danger">Delete folder</button>
     </div>
-  </div>
-</div>
-
-<div class="scrim" id="closedsheet">
-  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="closedTitle">
-    <div class="opts">
-      <span id="closedTitle" style="font-size:12px;color:var(--muted)">Recently closed</span>
-      <span style="flex:1"></span>
-      <button type="button" class="closedall" id="reopenAllBtn">Reopen all</button>
-    </div>
-    <div class="rows" id="closedList"></div>
-    <div class="hintline"><span>click a tab to reopen it</span><span><kbd>esc</kbd> close</span></div>
   </div>
 </div>
 
@@ -842,7 +837,8 @@ document.fonts.ready.then(async () => {
 let sessions = [], active = localStorage.getItem('oneterm-active'), ws = null
 let retry = 0, retryTimer = null, wantId = null
 let restorable = 0, restoreBusy = false       // snapshot tabs missing from the rail
-let closedTabs = [], closedOpen = false, reopenBusy = false  // recently closed tabs (tabs.json closed list)
+let closedTabs = [], reopenBusy = false       // recently closed tabs (tabs.json closed list)
+let resumeTab = 'sessions'                    // Resume session sheet: conversations or Recently closed
 /* Folders (folders.mjs, loaded below like groups.mjs). `folders` is the host's
    list, as of the last poll; `viewed` is the folder whose tabs the rail shows
    ('' is Main — a tab in no folder). The terminal is NOT tied to it: you can
@@ -2263,7 +2259,8 @@ async function refresh(){
   const changed = sig !== lastSig; lastSig = sig
   sessions = list; folders = nextFolders; accounts = nextAccounts; nowIds = nextNow
   restorable = nextRestorable; closedTabs = nextClosed
-  paintRestore(); paintClosed()
+  paintRestore()
+  if (changed && openSheet === 'palette' && paletteMode === 'resume' && resumeTab === 'closed') render()
   paintAccountPick()
   // the folder you were in is gone (deleted here or in another window): Main
   let snapped = false
@@ -2707,7 +2704,7 @@ function toggleFav(name){
 }
 const skipOn = () => $('skipbox').checked
 function showSheet(which, mode = 'skill'){
-  openSheet = which; sel = 0; paletteMode = mode; skillTab = 'all'
+  openSheet = which; sel = 0; paletteMode = mode; skillTab = 'all'; resumeTab = 'sessions'
   $(which === 'palette' ? 'palette' : 'newsheet').classList.add('open')
   if (which === 'new'){
     // Chrome restores form state across reloads, so this box could come back
@@ -2721,6 +2718,7 @@ function showSheet(which, mode = 'skill'){
   inp.placeholder = paletteMode === 'resume'
     ? 'Resume a conversation, any folder…' : 'Skills and slash commands…'
   $('skillTabs').hidden = !(which === 'palette' && paletteMode === 'skill')
+  $('resumeTabs').hidden = !(which === 'palette' && paletteMode === 'resume')
   $('resumeAccount').hidden = !(which === 'palette' && paletteMode === 'resume' && accounts.length)
   paintAccountPick()
   /* The hints must match the mode. Offering "favourite" and "read" while
@@ -2735,6 +2733,7 @@ function showSheet(which, mode = 'skill'){
            + '<span><kbd>open .md</kbd> or <kbd>&#8594;</kbd> read</span>'
            + '<span><kbd>&#9734;</kbd> favourite</span>' + HC
   for (const o of $('skillseg').children) o.setAttribute('aria-pressed', String(o.dataset.tab === skillTab))
+  for (const o of $('resumeseg').children) o.setAttribute('aria-pressed', String(o.dataset.tab === resumeTab))
   inp.focus(); render()
   /* Re-read the catalogue the palette is about to show. Both lists used to be
      fetched exactly once, at page load, and this tab stays open for days — so
@@ -2785,6 +2784,16 @@ function paletteItems(){
      in. Picking one opens a NEW oneterm session in that conversation's own
      cwd and hands `claude --resume` its id. */
   if (paletteMode === 'resume'){
+    if (resumeTab === 'closed'){
+      return closedTabs.map(c => {
+        const age = ago(c.closedAt)
+        const when = age === '0m' ? 'just now' : age + ' ago'
+        const what = c.cmd === 'claude' ? (c.provider === 'deepseek' ? 'deepseek' : 'claude') : 'shell'
+        const folder = folders.find(f => f.id === c.folder)?.name || 'Main'
+        return { kind: when, t: c.label, s: [what, folder, tilde(c.cwd)].join(' · '),
+                 run: () => reopenClosed(c.key) }
+      })
+    }
     return conversations.map(c => ({
       kind: ago(c.at), t: c.title, s: tilde(c.cwd),
       run: () => newSession('claude', c.cwd, false, c.id),
@@ -2902,7 +2911,9 @@ function render(){
       (starred && skillTab === 'fav'
         ? (favs.size ? 'No favourites match “' + esc(q) + '”'
                      : 'No favourites yet — tap a star to add one')
-        : 'nothing matches') + '</div>'
+        : isP && paletteMode === 'resume' && resumeTab === 'closed' && !q
+          ? 'no recently closed tabs'
+          : 'nothing matches') + '</div>'
   for (const el of box.children) if (el.dataset && el.dataset.i !== undefined){
     el.onclick = () => go(Number(el.dataset.i))
     const st = el.querySelector('.star')
@@ -2920,6 +2931,7 @@ function render(){
     skillTab === 'fav' ? favs.size + ' favourite' + (favs.size === 1 ? '' : 's')
                        : items.length + ' skills · ' + items.filter(i => !i.dim).length + ' available here'
   box.children[sel]?.scrollIntoView({block:'nearest'})
+  $('reopenAllBtn').hidden = !(isP && paletteMode === 'resume' && resumeTab === 'closed' && closedTabs.length)
   $('folderCount').textContent = projects.length + ' folders'
 }
 function go(i){ const it = items[i]; if (!it) return; closeSheet(); it.run() }
@@ -3007,40 +3019,10 @@ $('restoreBtn').onclick = async () => {
   } finally { restoreBusy = false; paintRestore() }
 }
 
-/* ── recently closed: the tabs you closed, by name and time, one click back ─
-   Kept in ~/.oneterm/tabs.json (`closed`) when /kill closes a tab. The list
-   shows tab label, age, folder and cwd; clicking a row reopens it with its
-   saved folder/account/conversation. Hidden when nothing was closed. */
-function paintClosed(){
-  const n = closedTabs.length
-  $('closedBtn').title = n > 0
-    ? `${n} recently closed tab${n === 1 ? '' : 's'}`
-    : 'Recently closed — nothing closed lately'
-  if (closedOpen) renderClosed()
-}
-function renderClosed(){
-  const byFolder = new Map(folders.map(f => [f.id, f.name]))
-  $('closedList').innerHTML = closedTabs.length ? closedTabs.map((c, i) => {
-    const age = ago(c.closedAt)
-    const when = age === '0m' ? 'just now' : age + ' ago'
-    const what = c.cmd === 'claude' ? (c.provider === 'deepseek' ? 'deepseek' : 'claude') : 'shell'
-    return '<div class="row" data-i="' + i + '" title="Reopen — closed ' +
-        esc(new Date(c.closedAt).toLocaleString()) + '">' +
-      '<span class="kind">' + esc(when) + '</span>' +
-      '<span class="t">' + esc(c.label) + '</span>' +
-      '<span class="s">' + esc([what, byFolder.get(c.folder) || 'Main', tilde(c.cwd)].join(' · ')) + '</span>' +
-      '</div>'
-  }).join('') : '<div class="empty">no recently closed tabs</div>'
-  $('reopenAllBtn').hidden = !closedTabs.length
-  for (const el of $('closedList').children) if (el.dataset && el.dataset.i !== undefined)
-    el.onclick = () => reopenClosed(closedTabs[Number(el.dataset.i)].key)
-}
-function closeClosed(){
-  if (!closedOpen) return
-  closedOpen = false
-  $('closedsheet').classList.remove('open')
-  term.focus()
-}
+/* ── reopen a recently closed tab (Resume session → Recently closed) ────────
+   Kept in ~/.oneterm/tabs.json (`closed`) when /kill closes a tab. The row
+   shows tab label, age, folder and cwd; picking it reopens the tab with its
+   saved folder/account/conversation. */
 async function reopenClosed(key){
   if (reopenBusy) return
   reopenBusy = true
@@ -3055,17 +3037,10 @@ async function reopenClosed(key){
     lastSig = ''
     if (key && r.id) await showNewTab(r.id)
     else { await refresh(); paintRail() }
-    if (!closedTabs.length) closeClosed()
+    if (!closedTabs.length && openSheet === 'palette' && paletteMode === 'resume' && resumeTab === 'closed') closeSheet()
   } finally { reopenBusy = false }
 }
-$('closedBtn').onclick = () => {
-  closedOpen = true
-  renderClosed()
-  $('closedsheet').classList.add('open')
-}
-$('closedsheet').onclick = e => { if (e.target === e.currentTarget) closeClosed() }
 $('reopenAllBtn').onclick = () => reopenClosed('')
-addEventListener('keydown', e => { if (e.key === 'Escape' && closedOpen){ e.preventDefault(); closeClosed() } })
 
 function paintSound(){
   $('soundBtn').classList.toggle('muted', !soundOn)
@@ -3134,6 +3109,16 @@ $('resumeBtn').onclick   = () => showSheet('palette', 'resume')
 for (const b of $('skillseg').children) b.onclick = () => {
   skillTab = b.dataset.tab; sel = 0
   for (const o of $('skillseg').children) o.setAttribute('aria-pressed', String(o === b))
+  render()
+}
+for (const b of $('resumeseg').children) b.onclick = () => {
+  resumeTab = b.dataset.tab; sel = 0
+  for (const o of $('resumeseg').children) o.setAttribute('aria-pressed', String(o === b))
+  $('pq').placeholder = resumeTab === 'closed'
+    ? 'Search recently closed tabs…' : 'Resume a conversation, any folder…'
+  $('phints').innerHTML = '<span><kbd>&#8593;&#8595;</kbd> move</span>' +
+    '<span><kbd>&#8629;</kbd> ' + (resumeTab === 'closed' ? 'reopen this tab' : 'resume in a new session') + '</span>' +
+    '<span><kbd>esc</kbd> close</span>'
   render()
 }
 $('themeBtn').onclick = () => {
