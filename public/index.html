@@ -299,7 +299,11 @@ body.folder-dragging .chip{user-select:none;cursor:grabbing}
    says the same thing in less space. The percent keeps the shared ramp so the
    colour still carries at a glance without a second element to draw. */
 .sess .p{display:flex;align-items:baseline;gap:8px}
-.sess .p .pth{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The directory tail is what tells two tabs apart (`…/utm-form-attribution`),
+   so the ellipsis goes at the START: rtl flips where overflow is cut, and the
+   path itself stays a single LTR run. */
+.sess .p .pth{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  direction:rtl;text-align:left}
 .sess .p .pct{flex:none;font-variant-numeric:tabular-nums;
   color:hsl(var(--ctx-h,145) var(--ctx-s,38%) var(--ctx-l))}
 /* Branch and close share the card's top-right corner, branch on the left.
@@ -2301,7 +2305,9 @@ function ctxRamp(p){
    one. Nothing is drawn for a session that has told us nothing: "0%" and
    "don't know yet" are different states, and only one of them is a fact. */
 function pathLine(s){
-  const pth = '<span class="pth">' + esc(tilde(s.cwd)) + '</span>'
+  // The LTR marks keep the path a single left-to-right run inside the
+  // direction:rtl span, so its leading ~/ or / is not reordered visually.
+  const pth = '<span class="pth">&#8206;' + esc(tilde(s.cwd)) + '&#8206;</span>'
   if (typeof s.ctxPct !== 'number') return '<span class="p">' + pth + '</span>'
   const [h, sat] = ctxRamp(s.ctxPct)
   return '<span class="p">' + pth + '<span class="pct" style="--ctx-h:' + h.toFixed(0)
