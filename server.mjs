@@ -51,6 +51,7 @@ import { createSnapStore } from './snapstore.mjs'
 // The Messages panel: the user's prompts from a Claude transcript, and the
 // matching used to stop Claude Code's scrollback on a clicked one.
 import { userMessageOf, normalizeForMatch, paneHasAnchor, promptLines, newestAsk, newPromptList, addPrompt, findPrompt } from './messages.mjs'
+import { writtenBy, newLinkList, addLinks, newestLinks } from './links.mjs'
 // The awake switch: reading pmset, and the exact commands its sudoers rule allows.
 import { parseSleepDisabled, pmsetArgs, PMSET, sudoersRule, rootInstallCommand, osascriptArgs } from './sleep.mjs'
 import { userInfo } from 'node:os'
@@ -454,24 +455,23 @@ async function flushSnapshot(){
 
 const restorableCount = live => missingSnapshotTabs(snapStore.get(), live).length
 
-/* ── Claude transcript prompts: the Messages panel + scroll-to ─────────────
-   The JSONL grows for days and some transcripts are hundreds of MB, so the
-   parsed user prompts are cached per file and only newly appended bytes are
-   read on the next ask. Only complete newline-terminated lines are decoded. */
-const transcriptCache = new Map()   // path -> { offset, pending: Buffer, …newPromptList() }
+/* ── Claude transcript: the Messages drawer (prompts + links) + scroll-to ──
+   The JSONL grows for days and some transcripts are hundreds of MB, so what
+   the drawer shows is cached per file and only newly appended bytes are read
+   on the next ask. Only complete newline-terminated lines are looked at. */
+const transcriptCache = new Map()   // path -> freshTranscript()
+const freshTranscript = () => ({ offset: 0, pending: Buffer.alloc(0), ...newPromptList(), ...newLinkList() })
 const transcriptLocks = new Map()   // path -> in-flight promise (one reader per file)
 
 async function readTranscriptMessages(path){
   let cache = transcriptCache.get(path)
   if (!cache){
-    cache = { offset: 0, pending: Buffer.alloc(0), ...newPromptList() }
+    cache = freshTranscript()
     transcriptCache.set(path, cache)
   }
   let st
   try { st = await stat(path) } catch { return cache }
-  if (st.size < cache.offset){
-    Object.assign(cache, { offset: 0, pending: Buffer.alloc(0) }, newPromptList())
-  }
+  if (st.size < cache.offset) Object.assign(cache, freshTranscript())
   if (st.size === cache.offset) return cache
   const fh = await open(path, 'r')
   try {
@@ -485,21 +485,23 @@ async function readTranscriptMessages(path){
       const data = pending.length ? Buffer.concat([pending, buf.subarray(0, bytesRead)]) : buf.subarray(0, bytesRead)
       let start = 0, nl
       while ((nl = data.indexOf(10, start)) >= 0){
-        const line = data.subarray(start, nl).toString('utf8')
+        const line = data.subarray(start, nl)
         start = nl + 1
-        if (!line.trim()) continue
-        // Cheap prefilter: most transcript lines are assistant/tool output,
-        // often huge. A prompt is either a user record without a tool result
-        // or a queued_command attachment (typed while Claude was working);
-        // skip the rest before JSON.parse on multi-hundred-MB transcripts.
-        const isUserPrompt = line.includes('"type":"user"') && !line.includes('"tool_result"')
-        const isQueuedPrompt = line.includes('"type":"attachment"') &&
-          line.includes('"queued_command"') && line.includes('"humanTurn":true')
-        if ((!isUserPrompt && !isQueuedPrompt) || line.includes('"isSidechain":true')) continue
+        // Most lines are tool calls and tool output, often huge, so they are
+        // ruled out on their bytes, before decoding or parsing. A prompt is a
+        // user record without a tool result, or a queued_command attachment
+        // (typed while Claude was working); a reply matters only for its links.
+        const isPrompt = line.includes('"type":"user"') ? !line.includes('"tool_result"')
+          : line.includes('"queued_command"') && line.includes('"humanTurn":true')
+        const hasLink = line.includes('://') && (isPrompt ||
+          (line.includes('"type":"assistant"') && line.includes('"type":"text"')))
+        if ((!isPrompt && !hasLink) || line.includes('"isSidechain":true')) continue
         let obj
-        try { obj = JSON.parse(line) } catch { continue }
-        const m = userMessageOf(obj)
+        try { obj = JSON.parse(line.toString('utf8')) } catch { continue }
+        const m = isPrompt ? userMessageOf(obj) : null
         if (m) addPrompt(cache, m)
+        const wrote = hasLink ? writtenBy(obj) : null
+        if (wrote) addLinks(cache, wrote)
       }
       pending = Buffer.from(data.subarray(start))
     }
@@ -1463,12 +1465,13 @@ async function route(req, res) {
     const id = url.searchParams.get('id') || ''
     const s = (await listSessions()).find(x => x.id === id)
     if (!s) return json(res, { error: 'no_such_session' }, 404)
-    if (s.cmd !== 'claude') return json(res, { messages: [], total: 0 })
+    const none = { messages: [], total: 0, links: [] }
+    if (s.cmd !== 'claude') return json(res, none)
     const transcript = await transcriptForSession(id)
-    if (!transcript) return json(res, { messages: [], total: 0 })
+    if (!transcript) return json(res, none)
     const cache = await transcriptMessages(transcript)
     return json(res, { messages: cache.messages.map(m => ({ i: m.n, at: m.at, preview: m.preview, text: m.text })),
-                        total: cache.total })
+                        total: cache.total, links: newestLinks(cache) })
   }
   if (p === '/scroll-to') {
     const id = url.searchParams.get('id') || ''

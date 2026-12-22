@@ -507,9 +507,15 @@ body.rail-dragging .grp > .sess:last-of-type::after{bottom:9px}
   transform-origin:top;transform:scaleY(0);
   transition:transform 480ms cubic-bezier(.16,1,.3,1) 60ms}
 .msgs.open .msgwrap::after{transform:scaleY(1)}
-.msghead{display:flex;align-items:center;gap:8px;padding:16px 10px 10px 16px;flex:none}
-.msgtitle{font-size:12px;font-weight:500;letter-spacing:.02em;color:var(--ink)}
-.msgcount{font-family:var(--mono);font-size:9.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.msghead{display:flex;align-items:center;gap:14px;padding:12px 10px 8px 16px;flex:none}
+.msgtab{position:relative;padding:4px 0 5px;white-space:nowrap;
+  font-size:12px;font-weight:500;letter-spacing:.02em;color:var(--sub);transition:color var(--sp) var(--ease)}
+.msgtab:hover,.msgtab[aria-pressed="true"]{color:var(--ink)}
+.msgtab::after{content:'';position:absolute;left:0;right:0;bottom:0;height:1.5px;border-radius:2px;
+  background:var(--accent);opacity:0;transform:scaleX(.4);transform-origin:left;
+  transition:opacity 180ms var(--ease),transform 280ms cubic-bezier(.16,1,.3,1)}
+.msgtab[aria-pressed="true"]::after{opacity:1;transform:none}
+.msgtab:focus-visible,.msgx:focus-visible{outline:1.5px solid var(--accent);outline-offset:3px;border-radius:3px}
 .msgx{margin-left:auto;width:22px;height:22px;display:grid;place-items:center;border-radius:999px;
   color:var(--faint);font-size:13px;line-height:1;
   transition:background var(--sp) var(--ease),color var(--sp) var(--ease)}
@@ -535,7 +541,16 @@ body.rail-dragging .grp > .sess:last-of-type::after{bottom:9px}
 .mrow .mp{font-size:12.5px;line-height:1.5;color:var(--muted);display:-webkit-box;
   -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
 .mrow:hover .mp,.mrow.sel .mp{color:var(--ink)}
-.msgs.open .mrow{animation:mrowIn 380ms cubic-bezier(.16,1,.3,1) both;
+/* A link: what it is about, then its address, cut in the middle so the end
+   that tells two apart (a PR number, an id) is always there. */
+.lrow{color:inherit;text-decoration:none}
+.lrow .mt i{display:block;margin-top:3px;font-style:normal;color:var(--sub)}
+.lrow:hover .mp{text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+.lrow .mc{min-width:0}
+.lrow .la{display:flex;margin-top:2px;font-size:11px;line-height:1.4;color:var(--sub);white-space:nowrap}
+.lrow .la span{overflow:hidden;text-overflow:ellipsis}
+.lrow .la b{flex:none;font-weight:400}
+.msglist.in .mrow{animation:mrowIn 380ms cubic-bezier(.16,1,.3,1) both;
   animation-delay:calc(var(--d,0) * 18ms + 70ms)}
 @keyframes mrowIn{from{opacity:0;transform:translateX(-7px)}to{opacity:1;transform:none}}
 /* Full prompt on hover: a compact popover beside the row, scrollable when the
@@ -752,11 +767,12 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
 
 <div class="stack">
   <div class="work">
-  <aside class="msgs" id="msgs" aria-label="Messages">
+  <aside class="msgs" id="msgs" aria-label="Messages and links">
     <div class="msgwrap">
       <div class="msghead">
-        <span class="msgtitle">Messages</span><span class="msgcount" id="msgCount"></span>
-        <button type="button" class="msgx" id="msgClose" title="Close messages">&#10005;</button>
+        <button type="button" class="msgtab" data-view="messages" aria-pressed="true">Messages</button>
+        <button type="button" class="msgtab" data-view="links" aria-pressed="false">Links</button>
+        <button type="button" class="msgx" id="msgClose" title="Close">&#10005;</button>
       </div>
       <div class="msglist" id="msgList"></div>
     </div>
@@ -949,8 +965,10 @@ let restorable = 0, restoreBusy = false       // snapshot tabs missing from the 
 let closedTabs = [], reopenBusy = false       // recently closed tabs (tabs.json closed list)
 let resumeTab = 'sessions'                    // Resume session sheet: conversations or Recently closed
 let msgsOpen = false, msgsFor = null, msgsList = [], msgsLoaded = false, msgsSelected = -1, msgsBusy = false, msgsReq = 0
+let msgsView = 'messages', linksList = [], linksReady = false   // the drawer's other side
 let msgsStick = true                            // open at the newest prompt, at the bottom of the list
-let msgsTotal = 0, msgsJumpSeq = 0              // server-side prompt count (cap-aware) / jump generation
+let msgsAtEnd = true                            // …and follow new ones until scrolled away from them
+let msgsJumpSeq = 0                             // jump generation
 let msgPopShow = null, msgPopHide = null
 /* Folders (folders.mjs, loaded below like groups.mjs). `folders` is the host's
    list, as of the last poll; `viewed` is the folder whose tabs the rail shows
@@ -2601,7 +2619,7 @@ function rowEl(s){
       '<span class="tools">' +
       (s.cmd === 'claude'
         ? '<i class="ms' + (msgsOpen && msgsFor === s.id ? ' on' : '') +
-          '" title="messages in this session">' + MSG_ICON + '</i>' : '') +
+          '" title="messages and links in this session">' + MSG_ICON + '</i>' : '') +
       /* Only once the host knows the id: a button that copies nothing, or
          copies a guess, is worse than no button. */
       (s.cmd === 'claude' && s.convId
@@ -2773,9 +2791,10 @@ async function switchTo(id, force = false){
 }
 
 /* ── messages drawer: the session's prompts, click to scroll Claude's own
-   transcript view back to one. Opens from the small list glyph on a Claude
-   row, anchored left beside the rail; animated on the GPU so the terminal
-   never relayouts. ──────────────────────────────────────────────────────── */
+   transcript view back to one; its Links side lists every address you or
+   Claude wrote, and those open in a new tab. Opens from the small list glyph
+   on a Claude row, anchored left beside the rail; animated on the GPU so the
+   terminal never relayouts. ──────────────────────────────────────────────────────── */
 const clockOf = ms => {
   if (!ms) return ''
   const d = new Date(ms)
@@ -2789,7 +2808,8 @@ function toggleMessages(id){
   if (msgsOpen && msgsFor === id && id === active){ closeMessages(); return }
   cancelJump()
   if (id !== active) switchTo(id)
-  msgsOpen = true; msgsFor = null; msgsSelected = -1; msgsList = []; msgsTotal = 0; msgsLoaded = false; msgsReq++
+  msgsOpen = true; msgsFor = null; msgsSelected = -1; msgsList = []; msgsLoaded = false; msgsReq++
+  linksList = []
   msgsStick = true
   $('msgs').classList.add('open')
   renderMessages()
@@ -2809,7 +2829,8 @@ function syncMessages(){
   const cur = sessions.find(x => x.id === active)
   if (msgsFor !== active){
     cancelJump()
-    msgsFor = active; msgsSelected = -1; msgsList = []; msgsTotal = 0; msgsStick = true
+    msgsFor = active; msgsSelected = -1; msgsList = []; msgsStick = true
+    linksList = []
     msgsLoaded = !(cur && cur.cmd === 'claude')
     msgsReq++
     renderMessages()
@@ -2821,14 +2842,24 @@ async function loadMessages(id){
   const req = ++msgsReq
   const r = await api('/messages?id=' + encodeURIComponent(id))
   if (req !== msgsReq || id !== msgsFor || !msgsOpen) return
-  const next = Array.isArray(r?.messages) ? r.messages : []
-  msgsTotal = Number.isFinite(r?.total) ? r.total : next.length
-  const changed = !msgsLoaded || next.length !== msgsList.length ||
-    next.some((m, i) => m.preview !== msgsList[i]?.preview || m.at !== msgsList[i]?.at ||
-      m.text !== msgsList[i]?.text)
-  msgsList = next; msgsLoaded = true
-  if (changed) renderMessages()
+  const next = Array.isArray(r?.messages) ? r.messages : [], links = Array.isArray(r?.links) ? r.links : []
+  const same = msgsLoaded && (msgsView === 'links'
+    ? sameRows(links, linksList, ['url', 'title', 'at', 'you']) && linksReady === Array.isArray(r?.links)
+    : sameRows(next, msgsList, ['preview', 'at', 'text']))
+  msgsList = next; linksList = links
+  linksReady = Array.isArray(r?.links)       // a host from before links sends none
+  msgsLoaded = true
+  if (!same) renderMessages()
 }
+const sameRows = (a, b, keys) => a.length === b.length && a.every((x, i) => keys.every(k => x[k] === b[i][k]))
+function showMsgView(view){
+  if (view === msgsView) return
+  cancelJump()
+  msgsView = view; msgsStick = true
+  for (const b of document.querySelectorAll('.msgtab')) b.setAttribute('aria-pressed', b.dataset.view === view)
+  renderMessages()
+}
+for (const b of document.querySelectorAll('.msgtab')) b.onclick = () => showMsgView(b.dataset.view)
 /* Full prompt on hover: delayed a beat, fixed beside the row, stays while you
    move onto it (long prompts scroll inside), hides on leave/scroll/click. */
 function hideMsgPop(){
@@ -2838,9 +2869,9 @@ function hideMsgPop(){
   p.classList.remove('on'); p.hidden = true
 }
 function showMsgPop(el){
-  const n = Number(el.dataset.i)
-  const m = msgsList.find(x => x.i === n)
-  const p = $('msgPop'); if (!m || !p) return
+  const n = Number(el.dataset.i), link = el.dataset.l !== undefined && linksList[el.dataset.l]
+  const m = link ? { text: (link.title ? link.title + '\n' : '') + link.url } : msgsList.find(x => x.i === n)
+  const p = $('msgPop'); if (!m || !p || !el.isConnected) return
   p.textContent = m.text || m.preview || ''
   p.hidden = false; p.classList.remove('on')
   const r = el.getBoundingClientRect()
@@ -2863,38 +2894,67 @@ function leaveMsgRow(){
 }
 $('msgPop').addEventListener('mouseenter', () => { clearTimeout(msgPopHide); msgPopHide = null })
 $('msgPop').addEventListener('mouseleave', hideMsgPop)
-$('msgList').addEventListener('scroll', hideMsgPop, { passive: true })
-addEventListener('resize', hideMsgPop)
+/* Following the newest row is decided by the last scroll, not measured when a
+   row arrives: a shorter window would read as having scrolled away. */
+$('msgList').addEventListener('scroll', () => {
+  hideMsgPop()
+  const b = $('msgList'); msgsAtEnd = b.scrollHeight - b.scrollTop - b.clientHeight < 32
+}, { passive: true })
+addEventListener('resize', () => {
+  hideMsgPop()
+  if (msgsOpen && msgsAtEnd) $('msgList').scrollTop = $('msgList').scrollHeight
+})
+/* An address as you would say it, in two parts: the row cuts the first one
+   short when it does not fit and always keeps the second. */
+function addressOf(url){
+  let t = url.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')
+  try { t = decodeURI(t) } catch {}
+  const slash = t.indexOf('/', Math.max(1, t.length - 18))
+  const cut = slash > 0 ? slash : Math.max(0, t.length - 8)
+  return [t.slice(0, cut), t.slice(cut)]
+}
+const linkRow = (l, i) => {
+  const [head, tail] = addressOf(l.url)
+  return '<a class="mrow lrow" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer" data-l="' + i + '" style="--d:' + Math.min(i, 12) + '">' +
+    '<span class="mt">' + esc(clockOf(l.at)) + (l.you ? '<i>you</i>' : '') + '</span>' +
+    '<span class="mc"><span class="mp">' + esc(l.title || head + tail) + '</span>' +
+    (l.title ? '<span class="la"><span>' + esc(head) + '</span><b>' + esc(tail) + '</b></span>' : '') + '</span></a>'
+}
+const messageRow = (m, i) =>
+  '<div class="mrow' + (m.i === msgsSelected ? ' sel' : '') + '" role="button" tabindex="0" data-i="' + m.i +
+    '" style="--d:' + Math.min(i, 12) + '">' +
+    '<span class="mt">' + esc(clockOf(m.at)) + '</span>' +
+    '<span class="mp">' + esc(m.preview) + '</span></div>'
 function renderMessages(){
   hideMsgPop()
-  const box = $('msgList'), cur = sessions.find(x => x.id === active)
-  $('msgCount').textContent = msgsList.length
-    ? (msgsTotal > msgsList.length ? msgsList.length + ' of ' + msgsTotal : String(msgsList.length)) : ''
-  if (!msgsLoaded){ box.innerHTML = '<div class="empty">Loading…</div>'; return }
-  if (!cur || cur.cmd !== 'claude'){
-    box.innerHTML = '<div class="empty">Messages are for Claude sessions.</div>'; return
-  }
-  if (!msgsList.length){
-    box.innerHTML = '<div class="empty">No messages yet.<br>Your prompts will appear here.</div>'; return
-  }
-  const keepBottom = msgsStick || box.scrollHeight - box.scrollTop - box.clientHeight < 32
-  box.innerHTML = msgsList.map((m, i) =>
-    '<div class="mrow' + (m.i === msgsSelected ? ' sel' : '') + '" role="button" tabindex="0" data-i="' + m.i +
-      '" style="--d:' + Math.min(i, 12) + '">' +
-      '<span class="mt">' + esc(clockOf(m.at)) + '</span>' +
-      '<span class="mp">' + esc(m.preview) + '</span></div>').join('')
+  const box = $('msgList'), cur = sessions.find(x => x.id === active), links = msgsView === 'links'
+  const say = html => { box.innerHTML = '<div class="empty">' + html + '</div>' }
+  if (!msgsLoaded) return say('Loading…')
+  if (!cur || cur.cmd !== 'claude') return say((links ? 'Links' : 'Messages') + ' are for Claude sessions.')
+  if (links && !linksReady) return say('Links start after the oneterm host restarts.')
+  if (links && !linksList.length) return say('No links yet.<br>Any that you or Claude write will appear here.')
+  if (!links && !msgsList.length) return say('No messages yet.<br>Your prompts will appear here.')
+  const keepBottom = msgsStick || msgsAtEnd
+  // Rows slide in when the list opens, not each time one is added to it.
+  box.classList.toggle('in', msgsStick)
+  const at = box.scrollTop, had = box.contains(document.activeElement) ? document.activeElement : null
+  box.innerHTML = (links ? linksList.map(linkRow) : msgsList.map(messageRow)).join('')
   for (const el of box.children){
-    if (!el.dataset || el.dataset.i === undefined) continue
-    el.onclick = () => jumpToMessage(Number(el.dataset.i))
-    el.onkeydown = e => {
-      if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); jumpToMessage(Number(el.dataset.i)) }
-    }
+    if (!links){
+      el.onclick = () => jumpToMessage(Number(el.dataset.i))
+      el.onkeydown = e => {
+        if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); jumpToMessage(Number(el.dataset.i)) }
+      }
+    } else el.onclick = hideMsgPop
     el.onmouseenter = () => queueMsgPop(el)
     el.onmouseleave = leaveMsgRow
-    el.onfocus = () => showMsgPop(el)
+    el.onfocus = () => { if (el.matches(':focus-visible')) showMsgPop(el) }   // the keyboard, not a click
     el.onblur = leaveMsgRow
   }
-  if (keepBottom){ box.scrollTop = box.scrollHeight; msgsStick = false }
+  const back = had && [...box.children].find(el => links ? el.href === had.href : el.dataset.i === had.dataset.i)
+  if (back) back.focus({ preventScroll: true })
+  box.scrollTop = keepBottom ? box.scrollHeight : at
+  msgsStick = false; msgsAtEnd = keepBottom
 }
 /* i is the prompt's number in the conversation, not its place in this list:
    the list keeps the newest 100, so places move when a new prompt arrives. */
@@ -2925,7 +2985,7 @@ $('msgClose').onclick = closeMessages
    the press closes it before the terminal takes focus. */
 addEventListener('pointerdown', e => {
   if (!msgsOpen) return
-  if (e.target.closest?.('#msgs, .ms')) return
+  if (e.target.closest?.('#msgs, .ms, .msgpop')) return
   closeMessages()
 }, true)
 addEventListener('keydown', e => {

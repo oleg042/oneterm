@@ -148,6 +148,11 @@ Claude Code transcript, oldest first. Clicking one drives Claude Code's own
 scrollback with wheel reports until that message is on screen. Shell and
 non-Claude tabs have no drawer.
 
+**Links**, the drawer's other side, lists the addresses you or Claude wrote in
+that conversation, once each, newest mention at the bottom; clicking one opens
+it in a new browser tab. Addresses that only appeared in tool output are left
+out, and so are templates such as `/items/{id}`. Both sides show the newest 100.
+
 ## More than one Claude account
 
 To spend a second subscription, open the new-tab sheet, click **Claude ▾** and

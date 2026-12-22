@@ -41,6 +41,10 @@ const lines = [
   { type: 'user', message: { role: 'user', content: 'second prompt' }, timestamp: '2026-12-22T10:00:04Z' },
   { type: 'attachment', attachment: { type: 'queued_command', commandMode: 'prompt', humanTurn: true,
       prompt: 'queued while busy' }, timestamp: '2026-12-22T10:00:05Z' },
+  { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Opened [the PR](https://github.com/o/r/pull/7).' }] }, timestamp: '2026-12-22T10:00:06Z' },
+  { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Bash', input: { command: 'curl https://tool-call.com', note: '"type":"text"' } }] } },
+  { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'https://tool-output.com' }] } },
+  { type: 'assistant', isSidechain: true, message: { role: 'assistant', content: [{ type: 'text', text: 'https://subagent.com' }] } },
 ]
 writeFileSync(TRANSCRIPT, lines.map(x => JSON.stringify(x)).join('\n') + '\n')
 writeFileSync(AGENT_STATE, JSON.stringify({
@@ -101,6 +105,10 @@ try {
   eq(b.body.messages.map(m => m.preview), ['first prompt', 'second prompt', 'queued while busy'],
     'the second concurrent answer is identical')
 
+  eq(a.body.links, [{ url: 'https://github.com/o/r/pull/7', title: 'the PR', at: Date.parse('2026-12-22T10:00:06Z'), you: false }],
+    "links come from Claude's reply, not from tool calls, tool output or subagents")
+  eq(b.body.links, a.body.links, 'and once each, however many ask at the same time')
+
   eq((await get('/messages?id=nope')).status, 404, 'an unknown session is 404')
   eq((await get('/scroll-to')).status, 405, 'GET /scroll-to is refused (it changes the pane)')
   eq((await post(`/scroll-to?id=${SID}&i=99`)).status, 404, 'an out-of-range prompt index is 404')
@@ -110,7 +118,15 @@ try {
 
   appendFileSync(TRANSCRIPT, Array.from({ length: 110 }, (_, i) => JSON.stringify(
     { type: 'user', message: { role: 'user', content: 'later prompt ' + i }, timestamp: '2026-12-22T11:00:00Z' })).join('\n') + '\n')
+  appendFileSync(TRANSCRIPT, Array.from({ length: 105 }, (_, i) => JSON.stringify(
+    { type: 'user', message: { role: 'user', content: 'look at https://a.com/' + i }, timestamp: '2026-12-22T11:00:00Z' })).join('\n').slice(0, -20))
+  const half = (await get(`/messages?id=${SID}`)).body
+  eq([half.links.length, half.links.at(-1).url, half.links.at(-1).you], [100, 'https://a.com/103', true],
+    'new links are added as they are written, newest 100 listed; a half-written line waits')
+  writeFileSync(TRANSCRIPT, [...lines, ...Array.from({ length: 110 }, (_, i) => (
+    { type: 'user', message: { role: 'user', content: 'later prompt ' + i }, timestamp: '2026-12-22T11:00:00Z' }))].map(x => JSON.stringify(x)).join('\n') + '\n')
   const long = (await get(`/messages?id=${SID}`)).body
+  eq(long.links.length, 1, 'a transcript that was rewritten shorter starts the links over')
   eq([long.messages.length, long.total], [100, 113], 'a long conversation lists its newest 100 of 113')
   eq([long.messages[0].i, long.messages.at(-1).i], [13, 112], 'each carries its number in the conversation')
   eq((await post(`/scroll-to?id=${SID}&i=5`)).status, 404, 'a prompt that left the list is 404, not its neighbour')

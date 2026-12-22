@@ -133,6 +133,15 @@ if ! node "$DIR/test/messages.test.mjs" >/tmp/oneterm-messages.log 2>&1; then
 fi
 echo "  messages tests pass ($(grep -c '✓' /tmp/oneterm-messages.log) checks)"
 
+# The Links side of the same drawer.
+if ! node "$DIR/test/links.test.mjs" >/tmp/oneterm-links.log 2>&1; then
+  echo
+  echo "✗ links tests FAILED — NOT restarting."
+  sed 's/^/  /' /tmp/oneterm-links.log | tail -25
+  exit 1
+fi
+echo "  links tests pass ($(grep -c '✓' /tmp/oneterm-links.log) checks)"
+
 # The /messages and /scroll-to routes themselves, on an isolated host.
 if ! node "$DIR/test/e2e-messages.mjs" >/tmp/oneterm-e2e-messages.log 2>&1; then
   echo
