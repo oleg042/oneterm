@@ -302,7 +302,8 @@ body.folder-dragging .chip{user-select:none;cursor:grabbing}
 /* The directory tail is what tells two tabs apart (`…/utm-form-attribution`),
    so the ellipsis goes at the START: rtl flips where overflow is cut, and the
    path itself stays a single LTR run. */
-.sess .p .pth{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+.sess .p .pth{flex:0 1 auto;max-width:70%;min-width:0;margin-right:auto;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   direction:rtl;text-align:left}
 .sess .p .pct{flex:none;font-variant-numeric:tabular-nums;
   color:hsl(var(--ctx-h,145) var(--ctx-s,38%) var(--ctx-l))}
