@@ -5,7 +5,7 @@
  * Pure so test/messages.test.mjs runs the code that ships; the file reading
  * and the tmux scrolling live in server.mjs. */
 
-export const MAX_MESSAGES = 500
+export const MAX_MESSAGES = 100
 const PREVIEW_MAX = 140
 const ANCHOR_MAX = 40
 
@@ -164,4 +164,29 @@ export function paneHasAnchor(pane, anchor, exact = false){
     const norm = normalizeForMatch(line)
     return exact ? norm === anchor : norm.startsWith(anchor)
   })
+}
+
+/* The prompts of one conversation, newest MAX_MESSAGES kept. Each carries `n`,
+   its place in the whole conversation: a position in the list would point at a
+   different prompt as soon as a new one pushed the oldest out. `seen` counts
+   every prompt ever added, because a repeat that has left the list is still in
+   the scrollback, where a jump could stop on it. */
+export const newPromptList = () => ({ messages: [], total: 0, seen: new Map() })
+const seenKey = m => (m.exact ? '=' : '~') + m.anchor
+
+export function addPrompt(list, { text, at }){
+  const m = { n: list.total++, at, preview: previewOf(text), ...matchOf(text) }
+  list.seen.set(seenKey(m), (list.seen.get(seenKey(m)) || 0) + 1)
+  list.messages.push(m)
+  if (list.messages.length > MAX_MESSAGES) list.messages.shift()
+}
+
+/** Prompt number `n`, which repeat of its text it is counting from the newest,
+ * and whether that text was only ever sent once. null when it is not listed. */
+export function findPrompt(list, n){
+  const at = list.messages.findIndex(m => m.n === n)
+  if (at < 0) return null
+  const msg = list.messages[at], key = seenKey(msg)
+  return { msg, rank: list.messages.slice(at).filter(m => seenKey(m) === key).length,
+           unique: list.seen.get(key) === 1 }
 }

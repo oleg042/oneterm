@@ -2824,7 +2824,7 @@ function renderMessages(){
   }
   const keepBottom = msgsStick || box.scrollHeight - box.scrollTop - box.clientHeight < 32
   box.innerHTML = msgsList.map((m, i) =>
-    '<div class="mrow' + (i === msgsSelected ? ' sel' : '') + '" role="button" tabindex="0" data-i="' + i +
+    '<div class="mrow' + (m.i === msgsSelected ? ' sel' : '') + '" role="button" tabindex="0" data-i="' + m.i +
       '" style="--d:' + Math.min(i, 12) + '" title="Jump to this message">' +
       '<span class="mt">' + esc(clockOf(m.at)) + '</span>' +
       '<span class="mp">' + esc(m.preview) + '</span></div>').join('')
@@ -2837,6 +2837,8 @@ function renderMessages(){
   }
   if (keepBottom){ box.scrollTop = box.scrollHeight; msgsStick = false }
 }
+/* i is the prompt's number in the conversation, not its place in this list:
+   the list keeps the newest 100, so places move when a new prompt arrives. */
 async function jumpToMessage(i){
   if (msgsBusy || !msgsFor) return
   const id = msgsFor, seq = ++msgsJumpSeq
@@ -2845,7 +2847,7 @@ async function jumpToMessage(i){
   for (const el of box.children)
     if (el.dataset && el.dataset.i !== undefined)
       el.classList.toggle('sel', Number(el.dataset.i) === i)
-  box.children[i]?.scrollIntoView({ block: 'nearest' })
+  box.querySelector('.sel')?.scrollIntoView({ block: 'nearest' })
   msgsBusy = true
   try {
     const r = await post('/scroll-to?id=' + encodeURIComponent(id) + '&i=' + i)

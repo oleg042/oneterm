@@ -1,7 +1,7 @@
 /* Transcript prompts → the Messages panel and scroll-to matching.
  *   node test/messages.test.mjs
  */
-import { userMessageOf, previewOf, anchorOf, matchOf, normalizeForMatch, paneHasAnchor, promptLines, askOf, askLine, newestAsk, MAX_MESSAGES } from '../messages.mjs'
+import { userMessageOf, previewOf, anchorOf, matchOf, normalizeForMatch, paneHasAnchor, promptLines, askOf, askLine, newestAsk, MAX_MESSAGES, newPromptList, addPrompt, findPrompt } from '../messages.mjs'
 
 let pass = 0, fail = 0
 const ok  = m => { console.log(`  \x1b[32m✓\x1b[0m ${m}`); pass++ }
@@ -127,7 +127,24 @@ eq(anchorOf('Lets build this <pasted_content id="463e"> 1. Known buying roles'),
   'pasted content is left out of the anchor: Claude Code hides it in scrollback')
 eq(anchorOf('<pasted_content id="1">only pasted body'), 'onlypastedbody', 'a paste-only prompt still has an anchor')
 eq(anchorOf('\x1b[2mCompacted\x1b[22m hello'), 'compactedhello', 'ANSI escapes are stripped from the anchor')
-eq(MAX_MESSAGES > 0, true, 'message cap exists')
+
+/* the list keeps the newest 100 */
+{
+  const list = newPromptList(), add = text => addPrompt(list, { text, at: 1 })
+  add('push'); add('only once, long ago')
+  for (let i = 2; i < 100; i++) add('prompt number ' + i)
+  eq([list.messages.length, list.total], [100, 100], 'a list of exactly 100 keeps them all')
+  eq(findPrompt(list, 0)?.unique, true, 'a prompt sent once is unique')
+  add('push')
+  eq([MAX_MESSAGES, list.messages.length, list.total], [100, 100, 101], 'the 101st prompt pushes the oldest out')
+  eq(findPrompt(list, 0), null, 'the one that left is not found, rather than its neighbour')
+  eq(findPrompt(list, 50)?.msg.preview, 'prompt number 50', 'a number still means the same prompt after the list moved')
+  const again = findPrompt(list, 100)
+  eq([again.rank, again.unique], [1, false], 'a repeat whose older copy left the list still counts as repeated')
+  add('push')
+  eq([findPrompt(list, 100).rank, findPrompt(list, 101).rank], [2, 1], 'repeats are ranked from the newest')
+  eq([findPrompt(list, NaN), findPrompt(list, -1), findPrompt(list, 999)], [null, null, null], 'no such number, no prompt')
+}
 
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)

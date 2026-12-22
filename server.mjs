@@ -50,7 +50,7 @@ import { updateSnapshot, missingSnapshotTabs, serializeSnapshot } from './tabsna
 import { createSnapStore } from './snapstore.mjs'
 // The Messages panel: the user's prompts from a Claude transcript, and the
 // matching used to stop Claude Code's scrollback on a clicked one.
-import { userMessageOf, previewOf, matchOf, normalizeForMatch, paneHasAnchor, promptLines, newestAsk, MAX_MESSAGES } from './messages.mjs'
+import { userMessageOf, normalizeForMatch, paneHasAnchor, promptLines, newestAsk, newPromptList, addPrompt, findPrompt } from './messages.mjs'
 // The awake switch: reading pmset, and the exact commands its sudoers rule allows.
 import { parseSleepDisabled, pmsetArgs, PMSET, sudoersRule, rootInstallCommand, osascriptArgs } from './sleep.mjs'
 import { userInfo } from 'node:os'
@@ -458,19 +458,19 @@ const restorableCount = live => missingSnapshotTabs(snapStore.get(), live).lengt
    The JSONL grows for days and some transcripts are hundreds of MB, so the
    parsed user prompts are cached per file and only newly appended bytes are
    read on the next ask. Only complete newline-terminated lines are decoded. */
-const transcriptCache = new Map()   // path -> { offset, pending: Buffer, messages, total }
+const transcriptCache = new Map()   // path -> { offset, pending: Buffer, …newPromptList() }
 const transcriptLocks = new Map()   // path -> in-flight promise (one reader per file)
 
 async function readTranscriptMessages(path){
   let cache = transcriptCache.get(path)
   if (!cache){
-    cache = { offset: 0, pending: Buffer.alloc(0), messages: [], total: 0 }
+    cache = { offset: 0, pending: Buffer.alloc(0), ...newPromptList() }
     transcriptCache.set(path, cache)
   }
   let st
   try { st = await stat(path) } catch { return cache }
   if (st.size < cache.offset){
-    cache.offset = 0; cache.pending = Buffer.alloc(0); cache.messages = []; cache.total = 0
+    Object.assign(cache, { offset: 0, pending: Buffer.alloc(0) }, newPromptList())
   }
   if (st.size === cache.offset) return cache
   const fh = await open(path, 'r')
@@ -496,12 +496,7 @@ async function readTranscriptMessages(path){
         let obj
         try { obj = JSON.parse(line) } catch { continue }
         const m = userMessageOf(obj)
-        if (!m) continue
-        const { anchor, exact } = matchOf(m.text)
-        cache.total++
-        cache.messages.push({ at: m.at, preview: previewOf(m.text), anchor, exact })
-        if (cache.messages.length > MAX_MESSAGES)
-          cache.messages.splice(0, cache.messages.length - MAX_MESSAGES)
+        if (m) addPrompt(cache, m)
       }
       pending = Buffer.from(data.subarray(start))
     }
@@ -1469,7 +1464,7 @@ async function route(req, res) {
     const transcript = await transcriptForSession(id)
     if (!transcript) return json(res, { messages: [], total: 0 })
     const cache = await transcriptMessages(transcript)
-    return json(res, { messages: cache.messages.map((m, i) => ({ i, at: m.at, preview: m.preview })),
+    return json(res, { messages: cache.messages.map(m => ({ i: m.n, at: m.at, preview: m.preview })),
                         total: cache.total })
   }
   if (p === '/scroll-to') {
@@ -1480,13 +1475,9 @@ async function route(req, res) {
     if (s.cmd !== 'claude') return json(res, { error: 'not_claude' }, 400)
     const transcript = await transcriptForSession(id)
     if (!transcript) return json(res, { error: 'no_transcript' }, 404)
-    const { messages: msgs } = await transcriptMessages(transcript)
-    const msg = Number.isInteger(idx) && idx >= 0 ? msgs[idx] : null
-    if (!msg) return json(res, { error: 'no_such_message' }, 404)
-    const sameKey = m => m.anchor === msg.anchor && m.exact === msg.exact
-    const sameCount = msgs.filter(sameKey).length
-    const targetRank = msgs.slice(idx).filter(sameKey).length
-    const run = () => scrollToAnchor(s.name, msg.anchor, msg.exact, targetRank, sameCount === 1)
+    const hit = findPrompt(await transcriptMessages(transcript), idx)
+    if (!hit) return json(res, { error: 'no_such_message' }, 404)
+    const run = () => scrollToAnchor(s.name, hit.msg.anchor, hit.msg.exact, hit.rank, hit.unique)
     const r = await (scrollChain = scrollChain.then(run, run))
     return json(res, r)
   }

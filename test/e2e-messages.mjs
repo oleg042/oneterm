@@ -3,7 +3,7 @@
  * (Same isolated world as test/e2e-now.mjs: it stops before touching anything
  * if it sees a real tab.) */
 import { spawn, execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, existsSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, existsSync, writeFileSync, appendFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -103,6 +103,13 @@ try {
   eq((await post(`/scroll-to?id=${SID}&i=-1`)).status, 404, 'a negative index is 404')
   eq((await post('/scroll-cancel')).body, { ok: true }, 'scroll-cancel answers ok')
   eq((await post(`/scroll-to?id=${SID}&i=abc`)).status, 404, 'a non-numeric index is 404')
+
+  appendFileSync(TRANSCRIPT, Array.from({ length: 110 }, (_, i) => JSON.stringify(
+    { type: 'user', message: { role: 'user', content: 'later prompt ' + i }, timestamp: '2026-12-22T11:00:00Z' })).join('\n') + '\n')
+  const long = (await get(`/messages?id=${SID}`)).body
+  eq([long.messages.length, long.total], [100, 112], 'a long conversation lists its newest 100 of 112')
+  eq([long.messages[0].i, long.messages.at(-1).i], [12, 111], 'each carries its number in the conversation')
+  eq((await post(`/scroll-to?id=${SID}&i=5`)).status, 404, 'a prompt that left the list is 404, not its neighbour')
 } catch (e) {
   if (e.message !== 'not isolated') bad(`threw: ${e.stack || e}`)
 } finally {
