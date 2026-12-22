@@ -151,7 +151,7 @@ non-Claude tabs have no drawer.
 **Links**, the drawer's other side, lists the addresses you or Claude wrote in
 that conversation, once each, newest mention at the bottom; clicking one opens
 it in a new browser tab. Addresses that only appeared in tool output are left
-out, and so are templates such as `/items/{id}`. Both sides show the newest 100.
+out, and so are templates such as `/items/{id}` and servers on this machine. Both sides show the newest 100.
 
 ## More than one Claude account
 

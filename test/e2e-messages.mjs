@@ -105,7 +105,7 @@ try {
   eq(b.body.messages.map(m => m.preview), ['first prompt', 'second prompt', 'queued while busy'],
     'the second concurrent answer is identical')
 
-  eq(a.body.links, [{ url: 'https://github.com/o/r/pull/7', title: 'the PR', at: Date.parse('2026-12-22T10:00:06Z'), you: false }],
+  eq(a.body.links, [{ url: 'https://github.com/o/r/pull/7', at: Date.parse('2026-12-22T10:00:06Z') }],
     "links come from Claude's reply, not from tool calls, tool output or subagents")
   eq(b.body.links, a.body.links, 'and once each, however many ask at the same time')
 
@@ -121,7 +121,7 @@ try {
   appendFileSync(TRANSCRIPT, Array.from({ length: 105 }, (_, i) => JSON.stringify(
     { type: 'user', message: { role: 'user', content: 'look at https://a.com/' + i }, timestamp: '2026-12-22T11:00:00Z' })).join('\n').slice(0, -20))
   const half = (await get(`/messages?id=${SID}`)).body
-  eq([half.links.length, half.links.at(-1).url, half.links.at(-1).you], [100, 'https://a.com/103', true],
+  eq([half.links.length, half.links.at(-1).url], [100, 'https://a.com/103'],
     'new links are added as they are written, newest 100 listed; a half-written line waits')
   writeFileSync(TRANSCRIPT, [...lines, ...Array.from({ length: 110 }, (_, i) => (
     { type: 'user', message: { role: 'user', content: 'later prompt ' + i }, timestamp: '2026-12-22T11:00:00Z' }))].map(x => JSON.stringify(x)).join('\n') + '\n')

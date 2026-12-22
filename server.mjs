@@ -500,8 +500,11 @@ async function readTranscriptMessages(path){
         try { obj = JSON.parse(line.toString('utf8')) } catch { continue }
         const m = isPrompt ? userMessageOf(obj) : null
         if (m) addPrompt(cache, m)
-        const wrote = hasLink ? writtenBy(obj) : null
-        if (wrote) addLinks(cache, wrote)
+        // Links are the extra here: whatever a text does to them, prompts still list.
+        try {
+          const wrote = hasLink ? writtenBy(obj) : null
+          if (wrote) addLinks(cache, wrote)
+        } catch {}
       }
       pending = Buffer.from(data.subarray(start))
     }

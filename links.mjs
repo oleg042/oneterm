@@ -7,7 +7,7 @@
 import { askOf } from './messages.mjs'
 
 export const MAX_LINKS = 100
-const URL_MAX = 2000, TITLE_MAX = 120, NEAR_MAX = 70
+const URL_MAX = 2000
 
 /** The text of a record that you or Claude WROTE, or null: your prompts, and
  *  Claude's replies without its tool calls, tool results or thinking. */
@@ -20,108 +20,55 @@ export function writtenBy(record){
     const content = record.message?.content
     const text = Array.isArray(content)
       ? content.filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n') : ''
-    return text ? { you: false, at, text } : null
+    return text ? { at, text } : null
   }
   const text = askOf(record)
-  return text ? { you: true, at, text } : null
+  return text ? { at, text } : null
 }
 
-/* [title](address), or a bare address. Whitespace, quotes, backticks, angle
-   brackets and table bars end a bare one. */
-const LINK = /\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(\s*<?(https?:\/\/[^\s<>]+)|https?:\/\/[^\s<>"'`|\\]+/gi
+/* An address, in two shapes: a markdown link's, which runs to its closing
+   bracket, and a bare one, which also ends at a quote, a table bar or the next
+   address. A bracket is part of either only when it opened inside it. */
+const LINK = new RegExp(
+  String.raw`(?<=\]\(<?)https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+` + '|' +
+  String.raw`https?:\/\/(?:(?![,;]https?:\/\/)[^\s<>()\[\]"'` + '`' + String.raw`|\\—，。、；：！？）】」』“”«»]|(?<=\w)'(?=\w)|\([^\s<>()]*\)|\[[^\s<>\[\]]*\])+`, 'gi')
 
 /* An address someone wrote to show a shape — {id}, /:id, …, <workspace> —
-   opens nothing, so it is not a link. */
-const TEMPLATE = /[{}…]|\.\.\.|%7B|\/:[a-z]/i
+   opens nothing, so it is not a link. Three dots between words are real:
+   GitHub compares branches as main...feature. */
+const TEMPLATE = /[{}…]|(?<!\w)\.\.\.|\.\.\.(?!\w)|%7B\w*%7D|\/:[a-z](?!:)/i
 
-/* Where the address stops: a closing bracket belongs to it only if it opened
-   inside it, and sentence punctuation or bold marks after it never do. */
-function trimEnd(url){
-  let depth = 0
-  for (let i = 0; i < url.length; i++){
-    if (url[i] === '(') depth++
-    else if (url[i] === ')' && --depth < 0){ url = url.slice(0, i); break }
-  }
-  while (/[.,;:!?*_~\])}'"]$/.test(url) && !(url.endsWith(')') && depth <= 0 && url.includes('('))) url = url.slice(0, -1)
-  return url
-}
+/* A server on this machine is gone once it stops, and a name without a dot
+   ("host", "localhost:PORT") was never an address. */
+const LOCAL = /^(?:127\.|0\.0\.0\.0$|\[|[^.]*$)|\.localhost$/
 
-const plain = t => t.replace(/[`*]+|(^|\s)_+|_+(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim()
-const wordy = t => /[\p{L}\p{N}]{2}/u.test(t)
-const onlyNumber = t => t !== '' && !/\p{L}/u.test(t)
-
-/* The words that come after a link: to the end of the sentence or table cell. */
-function following(after){
-  const t = plain(after.replace(/^[\s|)\]>"'`*.,;:–—-]+/, '').split(/\||(?<=[.!?])\s/)[0]).replace(/(^|[\s,]+)(and|or|&)$/i, '')
-  return !wordy(t) ? '' : t.length > NEAR_MAX ? t.slice(0, NEAR_MAX).replace(/\s+\S*$/, '') + '…' : t
-}
-
-/* What a bare address is about: the words that lead up to it on its line, or
-   the ones after it when it comes first. Without this, four claude.ai
-   addresses in a row look like the same link. */
-function nearby(before, after){
-  let t = plain(before.replace(/[\s|([<"'`*]+$/, '').split('|').pop())
-    .replace(/^(?:[-*•>#]+|\d+[.)]|[,;:.)\]]+|and|or)\s+/i, '').replace(/[\s:=–—→-]+$/, '')
-    .replace(/(?:[\s,]+(?:is|are|at|and|or|the|a|an|to|in|on|of|see|here))+$/i, '')
-  t = t.split(/(?<=[.!?])\s+/).pop()                      // only the sentence it is in
-  if (wordy(t)){
-    if (t.length <= NEAR_MAX) return t
-    return '…' + t.slice(-NEAR_MAX).replace(/^\S*\s+/, '')  // the words nearest the address
-  }
-  return following(after)
-}
-
-/** The links in one text, in order: [{ url, title, near }]. title is what a
- *  markdown link was given; near is the wording around a bare address. */
+/** The addresses in one text, in order. */
 export function linksOf(text){
   const s = String(text || ''), out = []
-  if (!/https?:\/\//i.test(s)) return out
-  const all = [...s.matchAll(LINK)]
-  for (const [i, m] of all.entries()){
-    const raw = m[2] ?? m[0], end = m.index + m[0].length
-    if (s[end] === '<' || TEMPLATE.test(raw)) continue
-    const url = trimEnd(raw)
+  for (const m of s.matchAll(LINK)){
+    const end = m.index + m[0].length
+    // "/workspaces/<ws>/x" is a shape too, but <br> and </url> only end the address.
+    if (TEMPLATE.test(m[0]) || (s[end] === '<' && !/^<(?:br\b|\/)/i.test(s.slice(end, end + 4)))) continue
+    const url = m[0].replace(/[.,;:!?*_~'"]+$/, '')
     if (url.length > URL_MAX) continue
-    let href
     try {
       const u = new URL(url)
-      // A host with no dot is only real on this machine.
-      if (!/^https?:$/.test(u.protocol) || !(u.hostname.includes('.') || u.hostname === 'localhost' || u.hostname[0] === '[')) continue
-      href = u.href
-    } catch { continue }
-    const given = plain(m[1] ?? '')
-    let title = /^https?:\/\//i.test(given) ? '' : given.slice(0, TITLE_MAX), near = ''
-    if (!title || onlyNumber(title)){
-      // Its own line, and no further than the links either side of it.
-      const from = Math.max(s.lastIndexOf('\n', m.index - 1) + 1, i ? all[i - 1].index + all[i - 1][0].length : 0)
-      const nl = s.indexOf('\n', end), to = Math.min(nl < 0 ? s.length : nl, all[i + 1]?.index ?? s.length)
-      const after = s.slice(m[2] ? end + 1 : m.index + url.length, Math.min(to, end + 400))
-      // "[113308618](…) Sant Andreu, 84 m²": the number alone says nothing.
-      if (title) title = (title + ' ' + following(after)).trim()
-      else near = nearby(s.slice(Math.max(from, m.index - 400), m.index), after)
-    }
-    out.push({ url: href, title, near })
+      if (!LOCAL.test(u.hostname)) out.push(u.href)
+    } catch {}
   }
   return out
 }
 
-export const newLinkList = () => ({ links: new Map() })     // address -> { url, title, near, at, you }
+export const newLinkList = () => ({ links: new Map() })     // address -> when it was last written
 
-/** Adds what one record wrote. A link mentioned again moves to the end with
- *  the time of that mention; it keeps the last title it was given, and stays
- *  marked as yours once you have sent it. */
-export function addLinks(list, { you, at, text }){
-  for (const { url, title, near: words } of linksOf(text)){
-    const had = list.links.get(url)
-    // Your words before a link are mostly an order ("merge …"), so Claude's
-    // description of it is kept over them, and one word of yours says nothing.
-    const near = you ? had?.near || (words.includes(' ') ? words : '') : words || had?.near || ''
+/** Adds what one record wrote. A link mentioned again moves to the end. */
+export function addLinks(list, { at, text }){
+  for (const url of linksOf(text)){
     list.links.delete(url)
-    list.links.set(url, { url, title: !title || (had?.title && onlyNumber(title)) ? had?.title || '' : title, near, at, you: you || had?.you === true })
+    list.links.set(url, at)
     if (list.links.size > MAX_LINKS) list.links.delete(list.links.keys().next().value)
   }
 }
 
-/** What the drawer shows: a given title wins over the wording around it. */
-export const newestLinks = list => [...list.links.values()]
-  .map(({ url, title, near, at, you }) => ({ url, title: title || near, at, you }))
+/** What the drawer shows. */
+export const newestLinks = list => [...list.links].map(([url, at]) => ({ url, at }))
