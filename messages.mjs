@@ -7,6 +7,7 @@
 
 export const MAX_MESSAGES = 100
 const PREVIEW_MAX = 140
+const TEXT_MAX = 8000
 const ANCHOR_MAX = 40
 
 /* Normalise for matching against a captured pane: the terminal wraps, styles
@@ -187,7 +188,10 @@ export const newPromptList = () => ({ messages: [], total: 0, seen: new Map() })
 const seenKey = m => (m.exact ? '=' : '~') + m.anchor
 
 export function addPrompt(list, { text, at }){
-  const m = { n: list.total++, at, preview: previewOf(text), ...matchOf(text) }
+  const full = String(text || '')
+  const m = { n: list.total++, at, preview: previewOf(text),
+              text: full.length > TEXT_MAX ? full.slice(0, TEXT_MAX - 1) + '…' : full,
+              ...matchOf(text) }
   list.seen.set(seenKey(m), (list.seen.get(seenKey(m)) || 0) + 1)
   list.messages.push(m)
   if (list.messages.length > MAX_MESSAGES) list.messages.shift()

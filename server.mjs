@@ -1467,7 +1467,7 @@ async function route(req, res) {
     const transcript = await transcriptForSession(id)
     if (!transcript) return json(res, { messages: [], total: 0 })
     const cache = await transcriptMessages(transcript)
-    return json(res, { messages: cache.messages.map(m => ({ i: m.n, at: m.at, preview: m.preview })),
+    return json(res, { messages: cache.messages.map(m => ({ i: m.n, at: m.at, preview: m.preview, text: m.text })),
                         total: cache.total })
   }
   if (p === '/scroll-to') {

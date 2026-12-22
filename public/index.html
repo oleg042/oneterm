@@ -538,6 +538,19 @@ body.rail-dragging .grp > .sess:last-of-type::after{bottom:9px}
 .msgs.open .mrow{animation:mrowIn 380ms cubic-bezier(.16,1,.3,1) both;
   animation-delay:calc(var(--d,0) * 18ms + 70ms)}
 @keyframes mrowIn{from{opacity:0;transform:translateX(-7px)}to{opacity:1;transform:none}}
+/* Full prompt on hover: a compact popover beside the row, scrollable when the
+   prompt is long. */
+.msgpop{position:fixed;z-index:45;max-width:360px;max-height:min(60vh,360px);overflow-y:auto;
+  padding:11px 13px;border-radius:8px;background:var(--sink);border:1px solid var(--line2);
+  box-shadow:0 10px 30px rgba(0,0,0,.28);color:var(--ink);font-family:var(--ui);
+  font-size:12.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;
+  opacity:0;transform:translateY(4px);
+  transition:opacity 130ms var(--ease),transform 170ms cubic-bezier(.16,1,.3,1);
+  scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.msgpop.on{opacity:1;transform:none}
+.msgpop[hidden]{display:none}
+.msgpop::-webkit-scrollbar{width:5px}
+.msgpop::-webkit-scrollbar-thumb{background:var(--line2);border-radius:9px}
 /* The terminal is the product; the reader is a guest. Below ~1180px the panel
    would squeeze Claude Code under 80 columns, so it becomes an overlay instead
    of stealing width. */
@@ -839,6 +852,8 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
   </div>
 </div>
 
+<div class="msgpop" id="msgPop" hidden></div>
+
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/addon-fit.js"></script>
 <script src="/vendor/addon-canvas.js"></script>
@@ -936,6 +951,7 @@ let resumeTab = 'sessions'                    // Resume session sheet: conversat
 let msgsOpen = false, msgsFor = null, msgsList = [], msgsLoaded = false, msgsSelected = -1, msgsBusy = false, msgsReq = 0
 let msgsStick = true                            // open at the newest prompt, at the bottom of the list
 let msgsTotal = 0, msgsJumpSeq = 0              // server-side prompt count (cap-aware) / jump generation
+let msgPopShow = null, msgPopHide = null
 /* Folders (folders.mjs, loaded below like groups.mjs). `folders` is the host's
    list, as of the last poll; `viewed` is the folder whose tabs the rail shows
    ('' is Main — a tab in no folder). The terminal is NOT tied to it: you can
@@ -2782,6 +2798,7 @@ function toggleMessages(id){
 }
 function closeMessages(){
   if (!msgsOpen) return
+  hideMsgPop()
   cancelJump()
   msgsOpen = false; msgsFor = null; msgsReq++
   $('msgs').classList.remove('open')
@@ -2807,11 +2824,49 @@ async function loadMessages(id){
   const next = Array.isArray(r?.messages) ? r.messages : []
   msgsTotal = Number.isFinite(r?.total) ? r.total : next.length
   const changed = !msgsLoaded || next.length !== msgsList.length ||
-    next.some((m, i) => m.preview !== msgsList[i]?.preview || m.at !== msgsList[i]?.at)
+    next.some((m, i) => m.preview !== msgsList[i]?.preview || m.at !== msgsList[i]?.at ||
+      m.text !== msgsList[i]?.text)
   msgsList = next; msgsLoaded = true
   if (changed) renderMessages()
 }
+/* Full prompt on hover: delayed a beat, fixed beside the row, stays while you
+   move onto it (long prompts scroll inside), hides on leave/scroll/click. */
+function hideMsgPop(){
+  clearTimeout(msgPopShow); clearTimeout(msgPopHide)
+  msgPopShow = msgPopHide = null
+  const p = $('msgPop'); if (!p) return
+  p.classList.remove('on'); p.hidden = true
+}
+function showMsgPop(el){
+  const n = Number(el.dataset.i)
+  const m = msgsList.find(x => x.i === n)
+  const p = $('msgPop'); if (!m || !p) return
+  p.textContent = m.text || m.preview || ''
+  p.hidden = false; p.classList.remove('on')
+  const r = el.getBoundingClientRect()
+  const width = Math.max(200, Math.min(360, window.innerWidth - r.right - 24))
+  p.style.width = width + 'px'
+  p.style.maxHeight = Math.min(Math.round(window.innerHeight * 0.6), 360) + 'px'
+  p.style.left = Math.max(8, Math.min(window.innerWidth - width - 10, r.right + 10)) + 'px'
+  const ph = p.offsetHeight
+  p.style.top = Math.max(8, Math.min(window.innerHeight - ph - 10, r.top - 6)) + 'px'
+  requestAnimationFrame(() => { if (!p.hidden) p.classList.add('on') })
+}
+function queueMsgPop(el){
+  clearTimeout(msgPopShow); clearTimeout(msgPopHide)
+  msgPopShow = setTimeout(() => showMsgPop(el), 200)
+}
+function leaveMsgRow(){
+  clearTimeout(msgPopShow); msgPopShow = null
+  clearTimeout(msgPopHide)
+  msgPopHide = setTimeout(() => { if (!$('msgPop').matches(':hover')) hideMsgPop() }, 140)
+}
+$('msgPop').addEventListener('mouseenter', () => { clearTimeout(msgPopHide); msgPopHide = null })
+$('msgPop').addEventListener('mouseleave', hideMsgPop)
+$('msgList').addEventListener('scroll', hideMsgPop, { passive: true })
+addEventListener('resize', hideMsgPop)
 function renderMessages(){
+  hideMsgPop()
   const box = $('msgList'), cur = sessions.find(x => x.id === active)
   $('msgCount').textContent = msgsList.length
     ? (msgsTotal > msgsList.length ? msgsList.length + ' of ' + msgsTotal : String(msgsList.length)) : ''
@@ -2825,7 +2880,7 @@ function renderMessages(){
   const keepBottom = msgsStick || box.scrollHeight - box.scrollTop - box.clientHeight < 32
   box.innerHTML = msgsList.map((m, i) =>
     '<div class="mrow' + (m.i === msgsSelected ? ' sel' : '') + '" role="button" tabindex="0" data-i="' + m.i +
-      '" style="--d:' + Math.min(i, 12) + '" title="Jump to this message">' +
+      '" style="--d:' + Math.min(i, 12) + '">' +
       '<span class="mt">' + esc(clockOf(m.at)) + '</span>' +
       '<span class="mp">' + esc(m.preview) + '</span></div>').join('')
   for (const el of box.children){
@@ -2834,6 +2889,10 @@ function renderMessages(){
     el.onkeydown = e => {
       if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); jumpToMessage(Number(el.dataset.i)) }
     }
+    el.onmouseenter = () => queueMsgPop(el)
+    el.onmouseleave = leaveMsgRow
+    el.onfocus = () => showMsgPop(el)
+    el.onblur = leaveMsgRow
   }
   if (keepBottom){ box.scrollTop = box.scrollHeight; msgsStick = false }
 }
@@ -2841,6 +2900,7 @@ function renderMessages(){
    the list keeps the newest 100, so places move when a new prompt arrives. */
 async function jumpToMessage(i){
   if (msgsBusy || !msgsFor) return
+  hideMsgPop()
   const id = msgsFor, seq = ++msgsJumpSeq
   msgsSelected = i
   const box = $('msgList')
