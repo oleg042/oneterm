@@ -1,7 +1,7 @@
 /* Transcript prompts → the Messages panel and scroll-to matching.
  *   node test/messages.test.mjs
  */
-import { userMessageOf, previewOf, anchorOf, matchOf, normalizeForMatch, paneHasAnchor, promptLines, MAX_MESSAGES } from '../messages.mjs'
+import { userMessageOf, previewOf, anchorOf, matchOf, normalizeForMatch, paneHasAnchor, promptLines, askOf, askLine, newestAsk, MAX_MESSAGES } from '../messages.mjs'
 
 let pass = 0, fail = 0
 const ok  = m => { console.log(`  \x1b[32m✓\x1b[0m ${m}`); pass++ }
@@ -32,6 +32,46 @@ eq(userMessageOf({ type: 'user', message: { content: '[Request interrupted by us
 eq(userMessageOf({ type: 'user', message: { content: 'This session is being continued from a previous conversation that ran out of context.' } }),
   null, 'a compaction summary is not a user prompt')
 eq(userMessageOf({ type: 'user', role: 'user', message: { content: 'ok' } }).text, 'ok', 'a record without timestamp still works')
+
+eq(userMessageOf({ type: 'user', origin: { kind: 'task-notification' }, message: { content: '<task-notification>done</task-notification>' } }), null,
+  'a finished background task is not a user prompt')
+eq(userMessageOf({ type: 'user', message: { content: '<task-notification>done</task-notification>' } }), null,
+  'nor is one from a Claude Code that does not name the origin')
+eq(userMessageOf({ type: 'user', origin: { kind: 'human' }, message: { content: 'typed' } }).text, 'typed', 'a human origin is a prompt')
+
+const human = content => ({ type: 'user', origin: { kind: 'human' }, message: { content } })
+const queued = (prompt, more = {}) => ({ type: 'attachment', attachment: { type: 'queued_command', commandMode: 'prompt', humanTurn: true, prompt, ...more } })
+eq(askOf(human('do it')), 'do it', 'ask: a typed prompt')
+eq(askOf(queued('and also this')), 'and also this', 'ask: a prompt typed while Claude was working')
+eq(askOf(queued([{ type: 'text', text: 'with a picture' }, { type: 'image' }])), 'with a picture', 'ask: a queued prompt with an image')
+eq(askOf(queued('<agent-message>hi</agent-message>', { humanTurn: undefined, isMeta: true })), null, 'ask: another agent is not you')
+eq(askOf({ type: 'attachment', attachment: { type: 'file' } }), null, 'ask: other attachments are not asks')
+eq(askOf(human('<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the diff</command-args>')),
+  '/review the diff', 'ask: a skill reads as it was typed')
+eq(askOf({ type: 'user', message: { content: '<command-name>/clear</command-name>\n<command-args></command-args>' } }), null,
+  'ask: a built-in command is not an ask')
+
+eq(askLine("'/Users/me/.oneterm/drops/2026-12-22/Screenshot 2026-12-22 at 13.25.48.png' overhaul the tabs"), 'overhaul the tabs',
+  'line: a dropped screenshot steps aside for your words')
+eq(askLine("'/Users/me/drops/Screenshot 1.png'"), 'Screenshot 1.png', 'line: a screenshot alone is named')
+eq(askLine('look at /Users/me/app/server.mjs and ~/x/y.md'), 'look at server.mjs and y.md', 'line: full paths are cut to the name')
+eq(askLine('open https://a.io/b/c and/or /review'), 'open https://a.io/b/c and/or /review', 'line: links and slashes are left alone')
+eq(askLine('<pasted_content id="a1">\nlong log\n</pasted_content id="a1">\nwhy does this fail'), 'why does this fail',
+  'line: your words, not the paste')
+eq(askLine('<pasted_content id="a1">\nlong log\n</pasted_content>'), 'long log', 'line: a paste alone shows what was pasted')
+eq(askLine('<pasted_content id="a1">\ncut short'), 'cut short', 'line: an unclosed paste still shows no tag')
+eq(askLine('[Image #1] make it blue'), 'make it blue', 'line: an image marker steps aside')
+eq(askLine('[Image #1]'), 'Image', 'line: an image alone says so')
+eq(askLine(null), '', 'line: nothing is nothing')
+
+const lines = (...rs) => Buffer.from(rs.map(r => typeof r === 'string' ? r : JSON.stringify(r)).join('\n'))
+const tool = { type: 'user', message: { content: [{ type: 'tool_result', content: 'x' }] } }
+eq(newestAsk(lines(human('first'), tool, human('second'), tool, { type: 'assistant' })), 'second', 'newest: the last ask, past tool output')
+eq(newestAsk(lines(human('first'), queued('later'), tool)), 'later', 'newest: a mid-turn prompt counts')
+eq(newestAsk(lines('{"type":"user" cut', human('whole'), '{"type":"user"')), 'whole', 'newest: broken lines are stepped over')
+eq(newestAsk(lines(human('only'))), 'only', 'newest: a single line')
+eq(newestAsk(lines(tool)), null, 'newest: none is null')
+eq(newestAsk(Buffer.alloc(0)), null, 'newest: an empty buffer is null')
 
 eq(previewOf('  hello   world \n second line'), 'hello world second line', 'preview is one line, whitespace collapsed')
 eq(previewOf('x'.repeat(200)).length, 140, 'preview is capped')

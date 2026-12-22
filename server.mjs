@@ -50,7 +50,7 @@ import { updateSnapshot, missingSnapshotTabs, serializeSnapshot } from './tabsna
 import { createSnapStore } from './snapstore.mjs'
 // The Messages panel: the user's prompts from a Claude transcript, and the
 // matching used to stop Claude Code's scrollback on a clicked one.
-import { userMessageOf, previewOf, matchOf, normalizeForMatch, paneHasAnchor, promptLines, MAX_MESSAGES } from './messages.mjs'
+import { userMessageOf, previewOf, matchOf, normalizeForMatch, paneHasAnchor, promptLines, newestAsk, MAX_MESSAGES } from './messages.mjs'
 // The awake switch: reading pmset, and the exact commands its sudoers rule allows.
 import { parseSleepDisabled, pmsetArgs, PMSET, sudoersRule, rootInstallCommand, osascriptArgs } from './sleep.mjs'
 import { userInfo } from 'node:os'
@@ -521,6 +521,50 @@ async function transcriptMessages(path){
   finally { if (transcriptLocks.get(path) === run) transcriptLocks.delete(path) }
 }
 
+/* The newest thing you asked in a tab, for its second line in the rail. Read
+   from the END: every tab needs this on every poll, and parsing a 100 MB
+   transcript from the top to show its last line would stall the whole host.
+   Windows step back from the end until one holds an ask; after that only the
+   bytes appended since are looked at. Never throws — a tab without an answer
+   shows its path, as it did before. */
+const askCache = new Map()           // path -> { offset, ask }
+const ASK_WINDOW = 1 << 20, ASK_BACK = 64 << 20
+async function lastAsk(path){
+  if (!path) return undefined
+  let c = askCache.get(path)
+  try {
+    const { size } = await stat(path)
+    if (!c || size < c.offset) c = { offset: 0, ask: undefined }     // first look, or rewritten
+    if (size === c.offset) return c.ask
+    const floor = Math.max(c.offset, size - ASK_BACK)
+    const fh = await open(path, 'r')
+    try {
+      let hi = size, span = ASK_WINDOW, offset = null, ask = null
+      while (hi > floor && !ask){
+        const lo = Math.max(floor, hi - span)
+        const buf = Buffer.allocUnsafe(hi - lo)
+        const { bytesRead } = await fh.read(buf, 0, buf.length, lo)
+        if (bytesRead < buf.length) break                            // it shrank under us: next poll
+        /* Whole lines only. The last one may still be being written, and the
+           first is cut by the window — it is read with the window before. */
+        const last = offset === null ? buf.lastIndexOf(10) : buf.length - 1
+        const first = lo > floor ? buf.indexOf(10) : -1
+        if (last < 0 || (lo > floor && first === last)){             // one line longer than the window
+          if (lo === floor) break
+          span *= 2; continue
+        }
+        if (offset === null) offset = lo + last + 1
+        ask = newestAsk(buf.subarray(first + 1, last))
+        hi = lo + first + 1
+        span = ASK_WINDOW
+      }
+      if (offset !== null) c = { offset, ask: ask ?? c.ask }
+    } finally { await fh.close() }
+    askCache.set(path, c)
+  } catch {}
+  return c?.ask
+}
+
 /* The transcript can be found even when the hook state has not reported it
    yet (or agent-state.json was lost): fall back to Claude Code's own project
    folder named after the conversation id. */
@@ -764,6 +808,7 @@ async function annotateWaiting(list) {
          Claude Code). A shell has none, even one that used to run claude. */
       s.convId = s.cmd !== 'claude' ? undefined
         : registrySessionId(entry, who) ?? conversationIdFromTranscript(hs?.transcript) ?? undefined
+      s.lastAsk = s.cmd === 'claude' ? await lastAsk(hs?.transcript) : undefined
       /* NOT hs.limits. These windows belong to the tab's ACCOUNT, not the session,
          and a session only reports them when it happens to re-render — so
          per-session values are just snapshots from different moments, and the
@@ -808,6 +853,8 @@ async function annotateWaiting(list) {
   let pruned = false
   for (const k of hookState.keys()) if (!liveIds.has(k)) { hookState.delete(k); pruned = true }
   if (pruned) saveHookState()
+  const inUse = new Set([...hookState.values()].map(v => v?.transcript))
+  for (const k of askCache.keys()) if (!inUse.has(k)) askCache.delete(k)
   return list
 }
 

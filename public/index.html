@@ -39,7 +39,11 @@
   /* Lightness for the context bar. Hue and saturation are set per-row from
      the percentage; only the lightness is a theme decision, so the same ramp
      stays legible on paper and on ink. */
-  --ctx-l:40%;
+  --ctx-l:36%;
+  /* Tabs. --name: a tab that is not open. --sub: its small second line, which
+     has to be read, so it sits above --faint (3:1 on the dark rail). --lift:
+     the row under the pointer. --need: amber dark enough to be text. */
+  --name:#3F3B35; --sub:#5C564E; --lift:#E8E3DA; --need:#80600F; --edge:rgba(28,26,23,.16);
   --flyout:6px 0 20px -6px rgba(28,26,23,.22);   /* the folder strip while it is out; lead-listing's own is dark-only */
   --r:4px; --ease:cubic-bezier(.22,.61,.36,1); --sp:180ms;
   --ui:'Zen Kaku Gothic New',system-ui,-apple-system,sans-serif;
@@ -51,7 +55,8 @@ html[data-theme="dark"]{
   --line:rgba(237,233,225,.09); --line2:rgba(237,233,225,.16);
   --accent:#E0703A; --accent-soft:rgba(224,112,58,.13);
   --ok:#7BA57B; --warn:#D9AE55; --err:#D1705C;
-  --ctx-l:56%;
+  --ctx-l:63%;
+  --name:#C6BFB3; --sub:#968F83; --lift:#26221D; --need:#D9AE55; --edge:rgba(237,233,225,.16);
   --flyout:6px 0 24px rgba(0,0,0,.35);
 }
 *{box-sizing:border-box}
@@ -100,9 +105,10 @@ body.norail aside{display:none}
 @media (prefers-reduced-motion:reduce){.nowbtn.took{animation:none}}
 
 .slist{flex:1 1 0;min-height:0;overflow-y:auto;padding:2px 10px 10px;display:flex;flex-direction:column;gap:1px}
-.slist::-webkit-scrollbar{width:6px}
-.slist::-webkit-scrollbar-thumb{background:var(--line2);border-radius:9px}
-.slist::-webkit-scrollbar-track{background:transparent}
+/* No scrollbar: it would take 6px off the right, exactly where the open tab
+   joins the terminal. The fades (.lfade) say there is more instead. */
+.slist{scrollbar-width:none}
+.slist::-webkit-scrollbar{display:none}
 
 /* ── folders: a strip beside the list, copied from lead-listing's sidebar ─────
    The rail is a fixed 254px: a 32px strip of folder chips and the 222px list it
@@ -116,10 +122,21 @@ body.norail aside{display:none}
 #rail{flex:0 0 254px;position:relative;z-index:1;overflow:visible}
 .stack{position:relative;z-index:0}        /* xterm's own layers (z 5–10) stay under the flyout */
 .railbody{position:relative;flex:1 1 0;min-height:0}
-/* padding-top = the chip column's 6px, so the first tab row starts level with the
-   first chip (it was 2px before the strip existed). */
-#rail .slist{position:absolute;top:0;bottom:0;left:32px;width:222px;background:var(--rail);padding-top:6px;
+/* The rail's edge: one hairline the open tab interrupts. Drawn in the
+   backgrounds, never as a border or an overlay, so the open tab's sheet simply
+   paints over it. Rail and paper are too close in tone (1.05:1) for the sheet
+   to read as a shape without a line to break. */
+#rail,#rail .slist{background:linear-gradient(var(--edge),var(--edge)) right/1px 100% no-repeat,var(--rail)}
+/* padding-top = the chip column's 9px, so the first tab row starts level with the
+   first chip, with room above it for the sheet's curve. */
+#rail .slist{position:absolute;isolation:isolate;top:0;bottom:0;left:32px;width:222px;padding-top:9px;padding-bottom:12px;
   transition:left 180ms cubic-bezier(.4,0,.2,1)}
+.lfade{position:absolute;left:32px;width:221px;height:22px;z-index:2;pointer-events:none;opacity:0;
+  transition:opacity 140ms var(--ease),left 180ms cubic-bezier(.4,0,.2,1)}
+.lfade.top{top:0;background:linear-gradient(var(--rail),transparent)}
+.lfade.bot{bottom:0;background:linear-gradient(transparent,var(--rail))}
+.lfade.more{opacity:1}
+#rail.out .lfade{left:148px}
 #rail.out .slist{left:148px;box-shadow:var(--flyout)}
 #strip{position:absolute;left:0;top:0;bottom:0;width:32px;z-index:3;display:flex;flex-direction:column;
   background:var(--rail);overflow:hidden;transition:width 180ms cubic-bezier(.4,0,.2,1);
@@ -128,7 +145,7 @@ body.norail aside{display:none}
 /* No header: the strip is chips and nothing else. #chips takes its own height, so the
    "New folder" row sits right under the last chip, and once the column overflows #chips
    shrinks and scrolls and the row stays pinned below it. */
-.sc{flex:0 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:6px 0 0;
+.sc{flex:0 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:9px 0 0;
   display:flex;flex-direction:column;gap:2px;scrollbar-width:none}
 /* "New folder": there only while the strip is open (folded, a "+" tile would be one more thing
    to look at). It lives outside #chips, which holds nothing but chips: paintStrip and the drag
@@ -228,126 +245,128 @@ body.folder-dragging .chip{user-select:none;cursor:grabbing}
 .fsbtns button.danger:hover{background:color-mix(in srgb,var(--err) 14%,transparent);color:var(--err)}
 .slist .hint{margin:auto;padding:0 14px;text-align:center;text-wrap:balance;font-size:12px;line-height:1.5;color:var(--faint)}
 
-.sess{position:relative;display:flex;align-items:baseline;gap:9px;width:100%;
-  /* A flex child in a column defaults to shrinking, so past ~7 sessions the
-     rows squeezed into each other and clipped their own cwd line instead of
-     overflowing. .slist already had overflow-y:auto, but content that shrinks
-     to fit never overflows, so the scrollbar had nothing to do. Rows keep
-     their height; the list scrolls. */
-  flex:0 0 auto;
-  /* These rows became <div role=button> so Space would not activate them and
-     eat spaces typed into the rename field. That also dropped the button's
-     default cursor, leaving an I-beam over the row and its close control. */
-  cursor:default;user-select:none;
-  padding:9px 12px;border-radius:var(--r);text-align:left;overflow:hidden;
-  color:var(--muted);transition:background var(--sp) var(--ease),color var(--sp) var(--ease)}
-.sess:hover{background:var(--raise);color:var(--ink)}
-/* Active = bookmark stroke PLUS a branded wash. The stroke alone was too easy
-   to miss at a glance — 2px of colour on a 250px row. The wash is the accent at
-   low alpha, so it reads as "you are here" without becoming a filled block. */
-.sess.on{color:var(--ink);background:var(--accent-soft)}
-.sess.on::before{content:'';position:absolute;left:0;top:9px;bottom:9px;width:2px;
-  background:var(--accent);border-radius:2px}
-/* idle    — hollow ring: present, doing nothing
-   working — filled dot, deliberately still
-   done    — solid green, deliberately still
+/* ── a tab ────────────────────────────────────────────────────────────────
+   Two lines and a dot. Name and state on top; under it what you last asked
+   there, and how full the window is. Everything you can DO to a tab waits for
+   the pointer, so a list at rest is only names and asks.
+
+   Fixed heights: the sheet behind the open tab is placed from them, and a row
+   that grew by a pixel for a tag or a glyph made the whole list jitter. They
+   also may not shrink — a flex child does by default, and past seven tabs the
+   rows squashed into each other instead of letting the list scroll. */
+.sess{position:relative;flex:0 0 auto;width:100%;height:50px;overflow:hidden;
+  display:grid;grid-template:26px 24px / minmax(0,1fr) auto;column-gap:8px;padding:0 10px 0 12px;
+  /* role=button on a div drops the button's cursor, leaving an I-beam here. */
+  cursor:default;user-select:none;text-align:left;border-radius:8px;color:var(--name);--bg:var(--lift)}
+.sess:hover,.sess:focus-visible{background:var(--lift);color:var(--ink)}
+.sess:focus-visible{outline-offset:-1.5px;border-radius:8px}
+.sess.s-wait{background:color-mix(in srgb,var(--warn) 9%,transparent);--bg:color-mix(in srgb,var(--warn) 14%,var(--rail))}
+.sess.s-wait:hover{background:color-mix(in srgb,var(--warn) 14%,transparent)}
+/* Open: no fill of its own. The sheet behind it (.leaf) is the fill. */
+.sess.on,.sess.on:hover{color:var(--ink);background:none;--bg:var(--leaf)}
+
+/* The open tab is a sheet of the terminal's own paper, pulled out over the
+   rail: outlined on three sides, open on the fourth, flared into the edge
+   above and below. One element for the whole list, so opening another tab
+   slides it there. While the messages drawer is out, that is what the tab
+   joins, so the sheet takes the drawer's tone. */
+:root{--leaf:var(--paper)}
+body:has(#msgs.open){--leaf:var(--rail)}
+.leaf{position:absolute;left:10px;right:0;top:0;height:50px;z-index:0;pointer-events:none;
+  background:var(--leaf);border:1px solid var(--edge);border-right:0;border-radius:9px 0 0 9px;
+  transition:transform 190ms cubic-bezier(.2,.7,.25,1)}
+.leaf[hidden]{display:none}
+.leaf.jump{transition:none}
+.leaf::before,.leaf::after{content:'';position:absolute;right:0;width:9px;height:9px;border-right:1px solid var(--edge)}
+.leaf::before{bottom:100%;border-bottom:1px solid var(--edge);border-bottom-right-radius:9px;
+  box-shadow:3px 3px 0 2px var(--leaf);clip-path:inset(0 0 -1px 0)}
+.leaf::after{top:100%;border-top:1px solid var(--edge);border-top-right-radius:9px;
+  box-shadow:3px -3px 0 2px var(--leaf);clip-path:inset(-1px 0 0 0)}
+
+/* Line one. The tag's own line box is shorter than the line, or its mono
+   metrics push the name down 2px on the rows that carry one. */
+.sess .t{grid-area:1/1;align-self:end;display:flex;align-items:baseline;gap:7px;min-width:0;
+  height:17px;font-size:13px;line-height:17px}
+.sess .nm{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sess.on .nm{font-weight:500}
+/* Only what is NOT an ordinary Claude tab gets a tag: a shell, DeepSeek, a
+   second account. On every row "CC" told you nothing. */
+.sess .tag{flex:none;font-family:var(--mono);font-size:9px;line-height:11px;letter-spacing:.06em;
+  font-style:normal;text-transform:uppercase;color:var(--sub)}
+.sess .lk{flex:none;align-self:center;color:var(--sub)}
+.sess .lk svg{display:block;width:9px;height:9px}
+
+/* Line two: the last thing you asked, or that it needs you, or the path. */
+.sess .ask{grid-area:2/1;min-width:0;padding-top:3px;font-size:11.5px;line-height:16px;color:var(--sub);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sess .ask.need{color:var(--need);font-weight:500}
+.sess .ask.pth{font-family:var(--mono);font-size:10px}
+.sess .pct{grid-area:2/2;padding-top:3px;font-family:var(--mono);font-size:10px;line-height:16px;
+  font-variant-numeric:tabular-nums;color:hsl(var(--ctx-h,38) var(--ctx-s,8%) var(--ctx-l))}
+
+/* The state, at the right of the name. Idle draws nothing.
+   working   — vermillion, deliberately still
+   done      — green, deliberately still
    needs you — amber, with rings pinging outward so it reads from a distance:
                the only dot that moves */
-.sess .d{flex:none;position:relative;width:7px;height:7px;border-radius:99px;margin-top:5px;
-  background:transparent;border:1.5px solid var(--faint);box-sizing:border-box;
-  transition:background var(--sp) var(--ease),border-color var(--sp) var(--ease)}
-.sess .d.busy{background:var(--accent);border-color:var(--accent);animation:none}
-.sess .d.done{background:var(--ok);border-color:var(--ok);animation:none}
-.sess .d.wait{background:var(--warn);border-color:var(--warn);animation:pulseDot 1.4s ease-in-out infinite}
-/* two rings, offset in time, expanding and fading — a radar ping */
-.sess .d.wait::before,.sess .d.wait::after{content:'';position:absolute;inset:-1.5px;
+.sess .d{grid-area:1/2;align-self:end;justify-self:end;position:relative;width:7px;height:7px;margin:0 1px 5px 0;
+  border-radius:99px;background:var(--accent);transition:opacity 120ms var(--ease)}
+.sess .d.done{background:var(--ok)}
+.sess .d.wait{background:var(--warn);animation:pulseDot 1.4s ease-in-out infinite}
+.sess .d.wait::before,.sess .d.wait::after{content:'';position:absolute;inset:0;
   border-radius:99px;border:1.5px solid var(--warn);animation:ping 1.8s ease-out infinite}
 .sess .d.wait::after{animation-delay:.9s}
 @keyframes pulseDot{0%,100%{opacity:1}50%{opacity:.6}}
-@keyframes ping{0%{transform:scale(1);opacity:.75}80%,100%{transform:scale(3.2);opacity:0}}
-/* :not(.on) so the amber wash never overwrites "you are here" — this rule sits
-   after .sess.on and would otherwise win on equal specificity. An active row
-   that is waiting still says so through its amber bar and pinging dot. */
-.sess.s-wait:not(.on){background:color-mix(in srgb,var(--warn) 9%,transparent)}
-.sess.s-wait::before{content:'';position:absolute;left:0;top:9px;bottom:9px;width:2px;
-  background:var(--warn);border-radius:2px}
-.sess.s-busy::before{content:'';position:absolute;left:0;top:9px;bottom:9px;width:2px;
-  background:var(--accent);border-radius:2px;opacity:.6}
-.sess.s-done::before{content:'';position:absolute;left:0;top:9px;bottom:9px;width:2px;
-  background:var(--ok);border-radius:2px;opacity:.6}
-.sess .txt{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden}
-.sess .t{display:flex;align-items:center;gap:7px;max-width:100%;font-size:13px;line-height:1.25}
-.sess .t>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sess .tag{flex:none;font-family:var(--mono);font-size:9px;letter-spacing:.08em;
-  color:var(--faint);text-transform:uppercase}
-.sess.on .tag{color:var(--accent)}
-/* Copy the Claude Code session id. Sits right after the CC tag in the tag's
-   own faint colour, so it reads as part of that badge rather than a fourth
-   button; the hit area is bigger than the glyph. */
-.sess .cp{flex:none;display:grid;place-items:center;width:13px;height:15px;margin-left:-5px;
-  border-radius:3px;color:var(--faint);cursor:pointer;font-style:normal;font-size:10px;
-  opacity:.75;transition:opacity var(--sp) var(--ease),color var(--sp) var(--ease)}
-.sess .cp svg{width:10px;height:10px}
-.sess:hover .cp{opacity:1}
-.sess .cp:hover{color:var(--accent);background:var(--paper)}
-.sess .cp.done{opacity:1;color:var(--ok)}
-/* Open this session's messages drawer. Same quiet weight as the copy icon;
-   lit only while its drawer is open. */
-.sess .ms{flex:none;display:grid;place-items:center;width:13px;height:15px;margin-left:-5px;
-  border-radius:3px;color:var(--faint);cursor:pointer;font-style:normal;font-size:10px;
-  opacity:.7;transition:opacity var(--sp) var(--ease),color var(--sp) var(--ease),background var(--sp) var(--ease)}
-.sess .ms svg{width:10px;height:10px}
-.sess:hover .ms{opacity:1}
-.sess .ms:hover,.sess .ms.on{color:var(--accent);background:var(--paper);opacity:1}
-.sess .warn{flex:none;color:var(--warn);font-size:10px;font-style:normal}
-.sess .p{font-family:var(--mono);font-size:10px;color:var(--faint);
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
-/* Context rides the line the path already had: path left, percent right. No
-   bar in the row — at 1px it was more texture than reading, and the number
-   says the same thing in less space. The percent keeps the shared ramp so the
-   colour still carries at a glance without a second element to draw. */
-.sess .p{display:flex;align-items:baseline;gap:8px}
-/* The directory tail is what tells two tabs apart (`…/utm-form-attribution`),
-   so the ellipsis goes at the START: rtl flips where overflow is cut, and the
-   path itself stays a single LTR run. */
-.sess .p .pth{flex:0 1 auto;max-width:70%;min-width:0;margin-right:auto;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  direction:rtl;text-align:left}
-.sess .p .pct{flex:none;font-variant-numeric:tabular-nums;
-  color:hsl(var(--ctx-h,145) var(--ctx-s,38%) var(--ctx-l))}
-/* Branch and close share the card's top-right corner, branch on the left.
-   They used to sit vertically centred, which put a button across the path
-   line — and the context percent lives at that line's right end. Only the
-   title line makes room for them now, so the path line gets its width back. */
-.sess .t{padding-right:34px}
-.sess .x,.sess .br{cursor:pointer;position:absolute;top:5px;opacity:0;
-  width:18px;height:18px;display:grid;place-items:center;border-radius:3px;
-  color:var(--faint);font-size:14px;line-height:1;transition:opacity var(--sp) var(--ease)}
-.sess .x{right:5px}
-.sess .br{right:25px}
-.sess .br svg{width:11px;height:11px}
-.sess:hover .x,.sess:hover .br{opacity:1}
+@keyframes ping{0%{transform:scale(1);opacity:.75}80%,100%{transform:scale(3);opacity:0}}
+@media (prefers-reduced-motion:reduce){.sess .d.wait{animation:none}
+  .sess .d.wait::before,.sess .d.wait::after{display:none}}
+
+/* What the pointer brings: close where the dot was, the rest over the end of
+   line two. 22–24px targets around 12px glyphs. The fade is the row's own
+   colour, so the ask runs out under the buttons instead of being chopped. */
+.sess .x,.sess .tools > *{cursor:pointer;display:grid;place-items:center;height:24px;border-radius:5px;
+  color:var(--sub);font-style:normal}
+.sess .x{position:absolute;top:2px;right:4px;width:24px;font-size:15px;line-height:1}
+.sess .tools{position:absolute;right:4px;bottom:1px;display:flex;padding-left:22px;pointer-events:none;
+  background:linear-gradient(90deg,transparent,var(--bg) 20px)}
+.sess .tools > *{width:22px}
+.sess .tools svg{width:12px;height:12px}
+.sess .x,.sess .tools{opacity:0;transition:opacity 120ms var(--ease)}
+.sess:hover .x,.sess:hover .tools,.sess:focus-visible .x,.sess:focus-visible .tools,
+.sess .x.armed,.sess .tools:has(.armed,.done){opacity:1}
+.sess:hover .tools > *,.sess .tools > .armed{pointer-events:auto}
+.sess:hover .d,.sess:focus-visible .d,.sess:has(.x.armed) .d{opacity:0}
+/* A ✓ stays after the pointer leaves; its neighbours do not. */
+.sess:not(:hover,:focus-visible) .tools > :not(.armed,.done){visibility:hidden}
+.sess .tools > :hover{color:var(--accent);background:var(--paper)}
 .sess .x:hover{color:var(--err);background:var(--paper)}
-.sess .br:hover{color:var(--accent);background:var(--paper)}
-.sess .x.armed{opacity:1;color:var(--sink);background:var(--err);font-size:11px}
-.sess .br.armed{opacity:1;color:var(--sink);background:var(--accent);font-size:11px}
-/* Drop from Now: only in the Now view, left of branch. Not red and not a ×: it closes nothing,
-   the tab stays open in its folder. */
-.sess .nd{cursor:pointer;position:absolute;top:5px;right:45px;opacity:0;width:18px;height:18px;
-  display:grid;place-items:center;border-radius:3px;color:var(--faint);transition:opacity var(--sp) var(--ease)}
-.sess .nd svg{width:11px;height:11px}
-.sess:hover .nd,.sess .nd:focus-visible{opacity:1}
-.sess .nd:hover{color:var(--accent);background:var(--paper)}
-.slist.nowv .sess .t{padding-right:54px}
-body.rail-dragging .sess .nd{opacity:0}
+.sess.on .tools > :hover,.sess.on .x:hover{background:var(--lift)}
+.sess .tools > .ms.on{color:var(--accent)}
+.sess .tools > .cp.done{color:var(--ok);font-size:11px}
+/* Armed: a small solid ✓ in the middle of the same target. */
+.sess .x.armed,.sess .x.armed:hover,.sess .tools > .armed,.sess .tools > .armed:hover{color:var(--sink);
+  font-size:11px;background:var(--err) content-box;padding:3px;border-radius:6px}
+.sess .tools > .armed,.sess .tools > .armed:hover{background-color:var(--accent);padding:3px 2px}
+/* In a rename the field has the line to itself. */
+.sess:has(.rename) :is(.x,.tools,.d){display:none}
+.sess .rename{height:22px;margin:0 -7px;padding:0 6px;width:calc(100% + 14px);flex:none;align-self:center}
+.sess:has(.rename) .t{grid-column:1/3;overflow:visible}
+
 /* Same feel as the tables list: the row you hold lifts and follows the pointer,
    and the rows it would displace slide out of the way to open a gap. Only the
    OTHERS animate — the held row must track the pointer with zero lag. */
 .sess{transition:transform 190ms cubic-bezier(.2,.6,.35,1)}
-.sess.drag-src{transition:none;z-index:6;cursor:grabbing;
-  background:var(--raise);border-radius:var(--r);
+.sess.drag-src,.sess.drag-src:hover{transition:none;z-index:6;cursor:grabbing;
+  background:var(--raise);border-radius:8px;
   box-shadow:0 10px 26px rgba(0,0,0,.30);opacity:.97}
 body.rail-dragging{cursor:grabbing}
+/* In a drag rows slide by transform and the sheet does not know: it steps out,
+   and the open row carries its own paper until the drop. */
+body:is(.rail-dragging,.group-dragging) .leaf{display:none}
+body:is(.rail-dragging,.group-dragging) .sess.on:not(.drag-src){background-color:var(--paper);box-shadow:inset 0 0 0 1px var(--edge)}
+body:is(.rail-dragging,.group-dragging) .sess :is(.x,.tools){opacity:0}
+body:is(.rail-dragging,.group-dragging) .sess .d{opacity:1}
+.sess:has(.dp) .d{visibility:hidden}
 body.rail-dragging .sess{user-select:none}
 @media (prefers-reduced-motion:reduce){.sess,.grp{transition:none}}
 /* ── branch groups ───────────────────────────────────────────────────────────
@@ -361,7 +380,12 @@ html[data-theme="dark"]{--g0:#8FA8CC;--g1:#C99BBE;--g2:#86B7BE;--g3:#A99BD6;--g4
 [data-c="0"]{--gc:var(--g0)} [data-c="1"]{--gc:var(--g1)} [data-c="2"]{--gc:var(--g2)}
 [data-c="3"]{--gc:var(--g3)} [data-c="4"]{--gc:var(--g4)}
 .grp{position:relative;flex:0 0 auto;display:flex;flex-direction:column;gap:1px;margin:3px 0;
-  border-radius:5px;background:color-mix(in srgb,var(--gc) 6%,transparent)}
+  border-radius:8px}
+/* The tint goes UNDER the open tab's sheet (.slist is the stacking context),
+   or an open tab in a group would be a shade off the terminal it joins. */
+.grp::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:8px;pointer-events:none;
+  background:color-mix(in srgb,var(--gc) 6%,transparent)}
+.grp.lifted::before,body.rail-dragging .grp::before{display:none}
 .grp{transition:transform 190ms cubic-bezier(.2,.6,.35,1)}
 /* The group's bar is drawn by its handle, and the handle is the whole gutter
    beside the group — 10px to land on rather than the 2px bar. Hover thickens
@@ -374,7 +398,6 @@ html[data-theme="dark"]{--g0:#8FA8CC;--g1:#C99BBE;--g2:#86B7BE;--g3:#A99BD6;--g4
   box-shadow:0 10px 26px rgba(0,0,0,.30)}
 .grp.lifted > .gh,body.group-dragging{cursor:grabbing}
 body.group-dragging .sess{user-select:none}
-body.group-dragging .sess .x,body.group-dragging .sess .br{opacity:0}
 /* While dragging, the held row is the preview: the line of the group it would
    land in, and a pill when the drop would change its group. A tab it could
    group with wears a faint dashed ring the moment the held row is over it —
@@ -396,15 +419,14 @@ body.group-dragging .sess .x,body.group-dragging .sess .br{opacity:0}
    For the length of a drag each member row carries its own share instead,
    and the marks travel with it. A background IMAGE, so the row's own wash
    (you are here, waiting) still shows through underneath. */
-body.rail-dragging .grp{background:none}
 body.rail-dragging .grp > .gh{display:none}
 body.rail-dragging .grp > .sess:not(.drag-src){overflow:visible;
   background-image:linear-gradient(color-mix(in srgb,var(--gc) 6%,transparent),color-mix(in srgb,var(--gc) 6%,transparent))}
+body.rail-dragging .grp > .sess.on:not(.drag-src){background-image:none}      /* the open tab is paper, as at rest */
 body.rail-dragging .grp > .sess:not(.drag-src)::after{content:'';position:absolute;left:-7px;top:-1px;bottom:0;
   width:2px;background:color-mix(in srgb,var(--gc) 55%,transparent)}
 body.rail-dragging .grp > .sess:first-of-type::after{top:9px}
 body.rail-dragging .grp > .sess:last-of-type::after{bottom:9px}
-body.rail-dragging .sess .x,body.rail-dragging .sess .br{opacity:0}
 .rename{cursor:text;user-select:text;width:100%;background:var(--sink);border:1px solid var(--accent);
   border-radius:3px;padding:3px 6px;font-family:var(--ui);font-size:13px;
   color:var(--ink);outline:none}
@@ -698,7 +720,8 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
       <button class="snew" id="newFolderBtn" type="button"><span class="sni"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4.5V11.5M6.5 8H13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M5.5 18.25H14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".45"/></svg></span><span class="snn">New folder</span></button>
       <div class="eband top" id="edgeTop" hidden><i class="cdot"></i></div><div class="eband bot" id="edgeBot" hidden><i class="cdot"></i></div>
     </nav>
-    <div class="slist" id="slist"></div>
+    <div class="slist" id="slist"><i class="leaf" id="leaf" hidden></i></div>
+    <i class="lfade top" id="lfadeTop"></i><i class="lfade bot" id="lfadeBot"></i>
   </div>
   <div class="railfoot">
     <div class="meters" id="meters"></div>
@@ -1671,6 +1694,9 @@ const DROP_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" st
   'stroke-linecap="round"><circle cx="8" cy="8" r="5.75"/><path d="M5.25 8h5.5"/></svg>'
 /* Copy-the-session-id: two offset sheets, the glyph every app uses for copy. */
 const MSG_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.2 4.6h9.6M3.2 8h6.2M3.2 11.4h8.2"/></svg>'
+/* Permissions skipped: a padlock left open. */
+const OPEN_ICON = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">' +
+  '<rect x="1.4" y="4.7" width="6" height="4.3" rx="1"/><path d="M5.6 4.7V2.9a1.7 1.7 0 0 1 3.4 0v.6"/></svg>'
 const COPY_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" ' +
   'stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>' +
   '<path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg>'
@@ -2009,7 +2035,7 @@ function onDragMove(e){
    middle, measured where the items stood when the drag began. */
 function beginGroupDrag(e, wrap, handle){
   if (e.button !== 0 || renaming || drag) return
-  const items = [...$('slist').children]
+  const items = [...$('slist').children].filter(x => x.id !== 'leaf')
   const idx = items.indexOf(wrap)
   if (idx < 0) return
   e.preventDefault()
@@ -2045,6 +2071,7 @@ function endGroupDrag(d, e){
   const owed = railOwed; railOwed = false
   const filed = releaseOnStrip(d, e); endAim(d)
   if (!d.moved){ if (owed) paintRail(); return }
+  freshRows()
   if (d.onStrip){ fileOrReturn(d, filed); return }
   if (leftTheRail(e)){ paintRail(); return }
   if (d.to === d.idx){ paintRail(); return }
@@ -2169,6 +2196,7 @@ async function endDrag(e){
   const owed = railOwed; railOwed = false
   const filed = releaseOnStrip(d, e); endAim(d)
   if (!d.moved){ if (owed) paintRail(); return }   // it was a click after all
+  freshRows()
   if (d.onStrip){ fileOrReturn(d, filed); return }
   if (leftTheRail(e)){ paintRail(); return }
   if (d.layout){ dropGrouped(d); return }
@@ -2326,7 +2354,7 @@ async function refresh(){
   // ctxPct and model belong here too: paintRail only runs when this changes,
   // so a bar left out of the signature would draw once and then sit frozen.
   const sig = JSON.stringify([list.map(s => [s.id, s.label, s.cwd, s.waiting, s.working, s.cmd, s.skip,
-                                             s.ctxPct, s.model, s.group, s.folder, s.convId, s.account,
+                                             s.ctxPct, s.model, s.group, s.folder, s.convId, s.account, s.lastAsk,
                                              (activity.get(s.id)||{}).doneUnseen]),
                               nextFolders.map(f => [f.id, f.name]),
                               nextAccounts.map(a => [a.id, a.name]), nextNow, nextRestorable,
@@ -2352,38 +2380,39 @@ async function refresh(){
   paintMeters()
   return sessions
 }
-/* The second line of a rail row. Once the status line has reported, it carries
-   the two things that actually move hour to hour — which model is answering,
-   and how full its window is. Until then it carries the path, exactly as it
-   always did: a session that has not reported yet and a session with an empty
-   window are different states, and drawing "0%" for the first would be a lie.
-   Either way the path stays reachable on hover, so nothing was taken away. */
-/* Percentage → [hue, saturation]. Green while there is room to work, ramping
-   through yellow, and into a dark orange-red rather than a pure red — this
-   reports pressure, it is not an error. The ramp is CONTINUOUS: with no number
-   printed next to it the colour is the only reading, and stepping between
-   three fixed colours would imply thresholds the underlying number does not
-   have. Saturation climbs with the hue so a full window also reads as louder,
-   which is what carries it at 2px on a glance. */
+/* Percentage → [hue, saturation]. Quiet grey while there is room to work, then
+   warming into red from 60% on: a number you need not act on should not ask to
+   be looked at. Never amber on the way — amber is "needs you", and a filling
+   window is not that. The ramp is continuous, because fixed steps would imply
+   thresholds the underlying number does not have. Shared with the rate-limit
+   meters: one language for "how full is this". */
 function ctxRamp(p){
-  if (p <= 50) return [145, 38]                                   // green, steady
-  if (p <= 80) { const t = (p - 50) / 30                          // → yellow
-                 return [145 + (45 - 145) * t, 38 + (62 - 38) * t] }
-  const t = Math.min(1, (p - 80) / 20)                            // → dark orange-red
-  return [45 + (14 - 45) * t, 62 + (74 - 62) * t]
+  const t = Math.max(0, Math.min(1, (p - 60) / 35))
+  return [38 - 27 * Math.min(1, 2 * t), 8 + 56 * t]
 }
 
-/* The path line, plus the context percent when the status line has reported
-   one. Nothing is drawn for a session that has told us nothing: "0%" and
-   "don't know yet" are different states, and only one of them is a fact. */
-function pathLine(s){
-  // The LTR marks keep the path a single left-to-right run inside the
-  // direction:rtl span, so its leading ~/ or / is not reordered visually.
-  const pth = '<span class="pth">&#8206;' + esc(tilde(s.cwd)) + '&#8206;</span>'
-  if (typeof s.ctxPct !== 'number') return '<span class="p">' + pth + '</span>'
+/* The second line of a tab: what tells it from its neighbours at a glance. It
+   needs you > the last thing you asked there > the folder, for a shell or a
+   conversation that has not started. The path is always in the tooltip. */
+function secondLine(s, st){
+  if (st === 'wait') return '<span class="ask need">Needs your answer</span>'
+  if (s.lastAsk) return '<span class="ask">' + esc(s.lastAsk) + '</span>'
+  return '<span class="ask pth">' + esc(shortPath(tilde(s.cwd), typeof s.ctxPct === 'number' ? 22 : 29)) + '</span>'
+}
+/* Cut at a folder, from the left: the END of a path is the part that differs. */
+function shortPath(p, room){
+  if (p.length <= room) return p
+  const parts = p.split('/')
+  let out = parts.pop()
+  while (parts.length && out.length + parts.at(-1).length + 3 <= room) out = parts.pop() + '/' + out
+  return '…/' + out
+}
+/* Nothing is drawn for a session that has told us nothing: "0%" and "don't
+   know yet" are different states, and only one of them is a fact. */
+function pctOf(s){
+  if (typeof s.ctxPct !== 'number') return ''
   const [h, sat] = ctxRamp(s.ctxPct)
-  return '<span class="p">' + pth + '<span class="pct" style="--ctx-h:' + h.toFixed(0)
-       + ';--ctx-s:' + sat.toFixed(0) + '%">' + s.ctxPct + '%</span></span>'
+  return '<span class="pct" style="--ctx-h:' + h.toFixed(0) + ';--ctx-s:' + sat.toFixed(0) + '%">' + s.ctxPct + '%</span>'
 }
 
 /* When a rate-limit window next resets. The ask was for the time it resets,
@@ -2433,27 +2462,34 @@ function paintRail(){
      fires. Owe it instead, and endDrag pays it the moment the press ends. */
   if (drag){ railOwed = true; return }
   paintStrip()
-  const box = $('slist'); box.innerHTML = ''
-  box.classList.toggle('nowv', nowView)
+  const box = $('slist'), rows = [$('leaf')]
   const vis = visible()
   if (!vis.length && (sessions.length || nowView)){
     const h = document.createElement('div'); h.className = 'hint'
     h.textContent = nowView ? 'Nothing here yet. Open a folder and drag the tabs you are working on onto the circle next to the title.'
                             : 'No tabs here yet — drag some in.'
-    box.appendChild(h)
+    rows.push(h)
   }
-  if (!G || nowView) for (const s of vis) box.appendChild(rowEl(s))
+  if (!G || nowView) for (const s of vis) rows.push(rowEl(s))
   else for (const it of G.railItems(vis)){
-    if (it.kind === 'tab'){ box.appendChild(rowEl(it.s)); continue }
-    const wrap = document.createElement('div')
-    wrap.className = 'grp'; wrap.dataset.c = it.color; wrap.dataset.g = it.id
-    for (const s of it.members) wrap.appendChild(rowEl(s))
-    const gh = document.createElement('i')            // the bar, and the handle that moves the group
-    gh.className = 'gh'; gh.title = 'Drag to move the group'
-    gh.onpointerdown = e => beginGroupDrag(e, wrap, gh)
-    wrap.appendChild(gh)
-    box.appendChild(wrap)
+    if (it.kind === 'tab'){ rows.push(rowEl(it.s)); continue }
+    let wrap = grpEls.get(it.id)
+    if (!wrap){
+      wrap = document.createElement('div'); wrap.className = 'grp'; wrap.dataset.g = it.id
+      const gh = document.createElement('i')          // the bar, and the handle that moves the group
+      gh.className = 'gh'; gh.title = 'Drag to move the group'
+      gh.onpointerdown = e => beginGroupDrag(e, wrap, gh)
+      wrap.appendChild(gh); grpEls.set(it.id, wrap)
+    }
+    wrap.dataset.c = it.color
+    syncKids(wrap, [...it.members.map(rowEl), wrap.querySelector(':scope > .gh')])
+    rows.push(wrap)
   }
+  syncKids(box, rows)
+  const live = new Set(vis.map(s => s.id))
+  for (const k of rowEls.keys()) if (!live.has(k)) rowEls.delete(k)
+  for (const [k, w] of grpEls) if (!w.isConnected) grpEls.delete(k)
+  placeLeaf()
   const cur = sessions.find(x => x.id === active)
   $('cwd').textContent = cur ? tilde(cur.cwd) : ''
   paintTitle()
@@ -2469,35 +2505,93 @@ function stateOf(s){
   return s.waiting ? 'wait' : s.working ? 'busy' : (a.doneUnseen && s.id !== active ? 'done' : '')
 }
 
-/* One rail row. */
+/* A tab keeps its element for as long as it is in the list, and a repaint
+   touches only the tabs that changed. Rebuilding all of them made every hovered
+   row blink its buttons, and every pinging dot start over, whenever ANY tab's
+   state moved. A drag is the exception: it leaves transforms behind that would
+   animate from the wrong place, so it ends with fresh elements (freshRows). */
+const rowEls = new Map(), grpEls = new Map()
+function freshRows(){ rowEls.clear(); grpEls.clear() }
+/* Make `box` hold exactly `want`, in order, moving nothing already in place. */
+function syncKids(box, want){
+  const keep = new Set(want)
+  for (const n of [...box.childNodes]) if (!keep.has(n)) n.remove()
+  let at = box.firstChild
+  for (const n of want){ if (n === at) at = at.nextSibling; else box.insertBefore(n, at) }
+}
+
+/* Puts the sheet behind the open tab. It slides only when you opened another
+   tab in the list you are looking at; when the list itself changed (a folder,
+   a drop, a tab closed above) the rows jump, so the sheet jumps with them. */
+let leafAt = {}
+function placeLeaf(){
+  const box = $('slist'), leaf = $('leaf'), row = box.querySelector('.sess.on')
+  leaf.hidden = !row
+  if (!row){ leafAt = {}; listFades(); return }
+  const wrap = row.parentElement
+  const y = row.offsetTop + (wrap === box ? 0 : wrap.offsetTop)
+  const view = nowView ? 'now' : 'f:' + viewed
+  const opened = leafAt.id !== active || leafAt.view !== view
+  if (opened || leafAt.y !== y){
+    leaf.classList.toggle('jump', !(leafAt.view === view && leafAt.id !== active))
+    leaf.style.transform = 'translateY(' + y + 'px)'
+    if (leaf.classList.contains('jump')) leaf.offsetTop        // land now, before the next change may animate
+  }
+  if (opened){                                                 // opened from the keyboard or a search: bring it into view
+    const room = 26
+    if (y - room < box.scrollTop) box.scrollTop = y - room
+    else if (y + row.offsetHeight + room > box.scrollTop + box.clientHeight)
+      box.scrollTop = y + row.offsetHeight + room - box.clientHeight
+  }
+  leafAt = { id: active, view, y }
+  listFades()
+}
+function listFades(){
+  const box = $('slist')
+  $('lfadeTop').classList.toggle('more', box.scrollTop > 2)
+  $('lfadeBot').classList.toggle('more', box.scrollHeight - box.scrollTop - box.clientHeight > 2)
+}
+$('slist').addEventListener('scroll', listFades, { passive: true })
+new ResizeObserver(listFades).observe($('slist'))
+
+/* One tab. Its element is reused; see rowEls. */
 function rowEl(s){
   const st = stateOf(s)
-  const el = document.createElement('div')
-  el.setAttribute('role', 'button'); el.tabIndex = 0
+  let el = rowEls.get(s.id)
+  if (!el){
+    el = document.createElement('div'); rowEls.set(s.id, el)
+    el.setAttribute('role', 'button'); el.tabIndex = 0
+  }
+  const sig = JSON.stringify([st, s.id === active, s.label, s.cwd, s.cmd, s.provider, s.skip, s.ctxPct, s.model,
+    s.convId, s.lastAsk, s.account && accountName(s.account), copiedId === s.id, armedKill === s.id,
+    armedBranch === s.id, msgsOpen && msgsFor === s.id, nowView])
+  if (el.sig === sig) return el
+  el.sig = sig
   el.className = 'sess' + (s.id === active ? ' on' : '') + (st ? ' s-' + st : '')
-  el.title = s.cwd
-      + (typeof s.ctxPct === 'number'
-          ? `  ·  ${s.model || 'claude'}, ${s.ctxPct}% of context used` : '')
-      + (s.account ? '  ·  account: ' + accountName(s.account) : '')
-      + (s.skip ? '  ·  permissions skipped' : '') + '  ·  double-click to rename'
+  el.title = [s.label, s.lastAsk && 'Last ask: ' + s.lastAsk, tilde(s.cwd),
+    typeof s.ctxPct === 'number' && `${s.model || 'claude'}, ${s.ctxPct}% of context used`,
+    s.account && 'Account: ' + accountName(s.account), s.skip && 'Permissions skipped',
+    'Double-click to rename'].filter(Boolean).join('\n')
+  const tag = s.cmd !== 'claude' ? 'sh' : s.provider === 'deepseek' ? 'ds'
+    : s.account ? 'cc·' + esc(accountName(s.account).slice(0, 1)) : ''
   el.innerHTML =
-      '<i class="d ' + st + '"></i><span class="txt">' +
       '<span class="t"><span class="nm">' + esc(s.label) + '</span>' +
-      '<i class="tag">' + (s.cmd !== 'claude' ? 'sh' : s.provider === 'deepseek' ? 'ds'
-        : s.account ? 'cc·' + esc(accountName(s.account).slice(0, 1)) : 'cc') + '</i>' +
+      (tag ? '<i class="tag">' + tag + '</i>' : '') +
+      (s.skip ? '<i class="lk">' + OPEN_ICON + '</i>' : '') + '</span>' +
+      /* No word for the state beyond "needs you": the dot already says it, in
+         colour and in motion. Idle has no dot at all. */
+      (st ? '<i class="d ' + st + '"></i>' : '') +
+      secondLine(s, st) + pctOf(s) +
+      '<span class="tools">' +
+      (s.cmd === 'claude'
+        ? '<i class="ms' + (msgsOpen && msgsFor === s.id ? ' on' : '') +
+          '" title="messages in this session">' + MSG_ICON + '</i>' : '') +
       /* Only once the host knows the id: a button that copies nothing, or
          copies a guess, is worse than no button. */
       (s.cmd === 'claude' && s.convId
         ? '<i class="cp' + (copiedId === s.id ? ' done' : '') + '">' +
           (copiedId === s.id ? '✓' : COPY_ICON) + '</i>' : '') +
-      (s.cmd === 'claude'
-        ? '<i class="ms' + (msgsOpen && msgsFor === s.id ? ' on' : '') +
-          '" title="messages in this session">' + MSG_ICON + '</i>' : '') +
-      /* No word for the state: the dot already says it, in colour and in
-         motion, and repeating it in text stole the room the session NAME
-         needed — which is the one thing the dot cannot tell you. */
-      (s.skip ? '<i class="warn">!</i>' : '') +
-      '</span>' + pathLine(s) + '</span>'
+      '</span>'
   el.onclick = () => switchTo(s.id)
   el.onkeydown = e => {                       // keep keyboard activation, minus Space
     if (renaming) return
@@ -2577,7 +2671,8 @@ function rowEl(s){
     armedBranch = null; clearTimeout(armTimer)
     branchSession(s.id, { newTab: e.metaKey || e.ctrlKey })
   }
-  el.appendChild(br); el.appendChild(x)
+  const tools = el.querySelector('.tools')
+  tools.appendChild(br); el.appendChild(x)
   /* In Now, a way out of Now. It only takes the tab off this list: the tab stays
      open, in its folder. One click — nothing is lost, and the circle puts it back. */
   if (nowView){
@@ -2587,12 +2682,13 @@ function rowEl(s){
     nd.setAttribute('role', 'button'); nd.tabIndex = -1
     nd.onclick = e => { e.stopPropagation(); if (e.detail > 1) return; dropFromNow(s.id) }   // a double-click is one drop: the next row slides under it
     nd.ondblclick = e => e.stopPropagation()
-    el.appendChild(nd)
+    tools.prepend(nd)
   }
   return el
 }
 function startRename(el, s){
   const holder = el.querySelector('.nm'); if (!holder) return
+  el.sig = null                      // the field is not the row's own markup: the next paint must redraw it
   const input = document.createElement('input')
   input.className = 'rename'; input.value = s.label; input.maxLength = 60
   holder.replaceWith(input); input.focus(); input.select()

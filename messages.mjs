@@ -18,6 +18,9 @@ export const normalizeForMatch = s =>
 /** The prompt text of a transcript record, or null for tools/results/meta. */
 export function userMessageOf(record){
   if (!record || record.type !== 'user' || record.isMeta === true || record.isSidechain === true) return null
+  // Claude Code names who a turn came from. A finished background task or
+  // another agent writes a user record too; neither is something you typed.
+  if (record.origin?.kind && record.origin.kind !== 'human') return null
   const msg = record.message
   if (!msg || (msg.role && msg.role !== 'user')) return null
   const content = msg.content
@@ -39,7 +42,7 @@ export function userMessageOf(record){
   // interrupt marker from pressing Esc.
   if (/^\[Request interrupted by user/.test(text)) return null
   if (/^This session is being continued from a previous conversation/.test(text)) return null
-  if (/^<(?:local-command|command-name|command-message|command-args|system-reminder|artifact-content|bash-(?:stdout|stderr|input))\b/i.test(text))
+  if (/^<(?:local-command|command-name|command-message|command-args|system-reminder|task-notification|artifact-content|bash-(?:stdout|stderr|input))\b/i.test(text))
     return null
   const at = Date.parse(record.timestamp || '') || 0
   return { at, text }
@@ -49,6 +52,74 @@ export function userMessageOf(record){
 export function previewOf(text){
   const line = String(text || '').replace(/\s+/g, ' ').trim()
   return line.length > PREVIEW_MAX ? line.slice(0, PREVIEW_MAX - 1).trimEnd() + '…' : line
+}
+
+/** The text of a record that is something the user ASKED, or null. Wider than
+ *  userMessageOf in two ways, because the rail names the newest ask whatever
+ *  way it arrived: a prompt typed while Claude was still working is delivered
+ *  mid-turn as an attachment, not a user record, and a skill typed as a slash
+ *  command (/deep-code-review …) is wrapped in tags. Built-ins such as /clear
+ *  carry no origin and are not asks. */
+export function askOf(record){
+  if (record?.type === 'attachment'){
+    const a = record.attachment
+    if (a?.type !== 'queued_command' || a.humanTurn !== true || record.isSidechain === true) return null
+    const text = typeof a.prompt === 'string' ? a.prompt
+      : Array.isArray(a.prompt) ? a.prompt.map(b => b?.type === 'text' ? b.text : '').join('\n') : ''
+    return text.trim() || null
+  }
+  if (record?.type === 'user' && record.origin?.kind === 'human' && typeof record.message?.content === 'string'){
+    const name = /<command-name>\s*(\/[^<]+?)\s*<\/command-name>/.exec(record.message.content)
+    if (name && /^\s*<command-/.test(record.message.content)){
+      const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(record.message.content)
+      return (name[1] + ' ' + (args?.[1] ?? '')).trim()
+    }
+  }
+  return userMessageOf(record)?.text ?? null
+}
+
+const PASTED = /<pasted_content\b[^>]*>([\s\S]*?)<\/pasted_content[^>]*>/gi
+const IMAGE = /\.(?:png|jpe?g|gif|webp|heic|tiff?|mov|mp4)$/i
+
+/** One line of an ask for a tab, where about thirty characters show. What you
+ *  wrote comes first: a pasted block and a dropped screenshot step aside when
+ *  there are words of your own, and any other full path is cut to its name. */
+export function askLine(text){
+  const full = String(text || '')
+  const images = []
+  const cutPath = path => {
+    const name = path.slice(path.lastIndexOf('/') + 1)
+    if (!IMAGE.test(name)) return name
+    images.push(name); return ' '
+  }
+  const own = full.replace(PASTED, ' ').replace(/<\/?pasted_content[^>]*>/gi, ' ')
+    .replace(/\[Image #?\d+\]/g, ' ')
+    .replace(/(^|\s)'((?:~|\/)[^'\n]*\/[^'\/\n]+)'/g, (_, gap, path) => gap + cutPath(path))
+    .replace(/(^|\s)((?:~|\/)[^\s'"]*\/[^\s'"\/]+)/g, (_, gap, path) => gap + cutPath(path))
+  const line = previewOf(own)
+  if (line) return line
+  const pasted = previewOf(full.replace(PASTED, ' $1 ').replace(/\[Image #?\d+\]/g, ' '))
+  return images.length ? images[0] : pasted || (/\[Image/.test(full) ? 'Image' : '')
+}
+
+/** The newest ask in a buffer of whole transcript lines, or null. Reads from
+ *  the end and stops at the first hit: the lines in between are assistant and
+ *  tool output, often huge, so they are ruled out on their bytes, unparsed. */
+export function newestAsk(buf){
+  let end = buf.length
+  while (end > 0){
+    const nl = buf.lastIndexOf(10, end - 1)
+    const line = buf.subarray(nl + 1, end)
+    end = nl
+    const maybe = line.includes('"queued_command"') ||
+      (line.includes('"type":"user"') && !line.includes('"tool_result"'))
+    if (!maybe) continue
+    let record
+    try { record = JSON.parse(line.toString('utf8')) } catch { continue }
+    const ask = askLine(askOf(record))
+    if (ask) return ask
+  }
+  return null
 }
 
 /** What scroll-to matches — the opening of the message, alnum-only, plus whether
