@@ -911,6 +911,7 @@ let restorable = 0, restoreBusy = false       // snapshot tabs missing from the 
 let closedTabs = [], reopenBusy = false       // recently closed tabs (tabs.json closed list)
 let resumeTab = 'sessions'                    // Resume session sheet: conversations or Recently closed
 let msgsOpen = false, msgsFor = null, msgsList = [], msgsLoaded = false, msgsSelected = -1, msgsBusy = false, msgsReq = 0
+let msgsStick = true                            // open at the newest prompt, at the bottom of the list
 /* Folders (folders.mjs, loaded below like groups.mjs). `folders` is the host's
    list, as of the last poll; `viewed` is the folder whose tabs the rail shows
    ('' is Main — a tab in no folder). The terminal is NOT tied to it: you can
@@ -2671,6 +2672,7 @@ function toggleMessages(id){
   if (msgsOpen && msgsFor === id && id === active){ closeMessages(); return }
   if (id !== active) switchTo(id)
   msgsOpen = true; msgsFor = null; msgsSelected = -1; msgsList = []; msgsLoaded = false; msgsReq++
+  msgsStick = true
   $('msgs').classList.add('open')
   renderMessages()
   paintRail()
@@ -2686,7 +2688,7 @@ function syncMessages(){
   if (!msgsOpen) return
   const cur = sessions.find(x => x.id === active)
   if (msgsFor !== active){
-    msgsFor = active; msgsSelected = -1; msgsList = []
+    msgsFor = active; msgsSelected = -1; msgsList = []; msgsStick = true
     msgsLoaded = !(cur && cur.cmd === 'claude')
     msgsReq++
     renderMessages()
@@ -2714,6 +2716,7 @@ function renderMessages(){
   if (!msgsList.length){
     box.innerHTML = '<div class="empty">No messages yet.<br>Your prompts will appear here.</div>'; return
   }
+  const keepBottom = msgsStick || box.scrollHeight - box.scrollTop - box.clientHeight < 32
   box.innerHTML = msgsList.map((m, i) =>
     '<div class="mrow' + (i === msgsSelected ? ' sel' : '') + '" role="button" tabindex="0" data-i="' + i +
       '" style="--d:' + Math.min(i, 12) + '" title="Jump to this message">' +
@@ -2726,6 +2729,7 @@ function renderMessages(){
       if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); jumpToMessage(Number(el.dataset.i)) }
     }
   }
+  if (keepBottom){ box.scrollTop = box.scrollHeight; msgsStick = false }
 }
 async function jumpToMessage(i){
   if (msgsBusy || !msgsFor) return
