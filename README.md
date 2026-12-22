@@ -123,6 +123,47 @@ covered by `test/folders.test.mjs`, `test/folderstore.test.mjs` and the
 isolated-host `test/e2e-folders.mjs`. `?rail=0` hides the rail, folders
 included. Design: `plan/tab-folders.md`.
 
+## Restoring tabs after a crash
+
+The host keeps a snapshot of the rail in `~/.oneterm/tabs.json` (override with
+`ONETERM_SNAPSHOT_FILE`): each tab's label, cwd, command, permissions,
+provider/account, folder, group, rail order and Claude Code conversation id,
+plus the Now list. When tabs in the snapshot are missing from tmux — a reboot
+or crash killed them — a small ↺ button with their count appears in the rail
+footer. Clicking it recreates every missing tab with `--resume` for its saved
+conversation, puts them back in their folders, order and Now.
+
+Tabs closed with the close button are kept as **recently closed** (newest
+first, last 30) in the same file. A small ↶ button with their count appears in
+the rail footer; clicking it lists each closed tab by its tab name, when it was
+closed, its folder and cwd. Click a row to reopen it with its saved folder,
+account and conversation, or **Reopen all**. Resuming that conversation another
+way removes it from the list.
+
+## More than one Claude account
+
+To spend a second subscription, open the new-tab sheet, click **Claude ▾** and
+choose **+ Add account…**. A tab opens that asks for a name and runs
+`claude setup-token`. The browser page it opens is probably signed in to your
+main account, so switch accounts there before you authorise.
+
+After that the same menu picks the account a new tab runs on (the choice is
+remembered, and ⌘⇧R resume has the same picker). A branch stays on its parent's
+account. An account tab is badged `cc·<initial>`, and the usage meters show the
+account of the tab you are looking at.
+
+Settings, memory, hooks, skills and history are shared, because only the token
+differs. Account tabs do **not** get claude.ai connectors or Remote Control
+(the token cannot carry them); MCP servers you configured locally still work.
+The token lasts a year. To renew it, add the account again under the same name.
+
+Tokens live only in the macOS Keychain (service `oneterm-claude-account`).
+`~/.oneterm/accounts.json` (override with `ONETERM_ACCOUNTS_FILE`) holds names
+and ids. A tab whose token is missing says so and stops: it never falls back to
+your main login. To remove an account, delete its entry from that file and its
+Keychain item. Covered by `test/accounts.test.mjs` and the isolated-host
+`test/e2e-accounts.mjs`.
+
 ## Development
 
 ```sh

@@ -96,9 +96,40 @@ export function hookWorking(entry, now = Date.now(), ttlMs = AGENT_TTL_MS) {
   return states.some(Boolean)
 }
 
+/* The newest rate-limit reading of ONE account ('' is the main login).
+ *
+ * The windows belong to the account, not the session, and a session only
+ * reports them when it re-renders, so per-session values are snapshots from
+ * different moments. Newest wins, but only among sessions on the same account:
+ * two accounts have two quotas, and one must never be shown as the other. */
+export function freshestLimits(entries, account, now = Date.now()) {
+  /* Merged PER WINDOW, not per report. Claude Code omits a window entirely
+     when it has just rolled over — three sessions here reported seven_day
+     alone right after the 5-hour reset — so taking one session's object
+     wholesale made the 5h meter vanish for every tab the moment one of those
+     reports happened to be the newest. A report that is silent about a window
+     is not evidence that the window is gone. */
+  const out = {}
+  const at = {}
+  for (const v of entries) {
+    if ((v?.limitsAccount ?? '') !== account) continue
+    const seen = v?.limitsAt ?? 0
+    for (const [k, w] of Object.entries(v?.limits ?? {})) {
+      if (seen >= (at[k] ?? -1)) { out[k] = w; at[k] = seen }
+    }
+  }
+  /* A window whose reset time has passed is obsolete by definition: the window
+     rolled over and this number describes the previous one. Drop it rather
+     than show a stale bar, and let the next report re-establish it. */
+  for (const [k, w] of Object.entries(out)) {
+    if (w?.resets && w.resets * 1000 < now) delete out[k]
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
 /** Fold one hook event into a session entry. Returns the entry, mutated. */
 export function applyEvent(entry, { action, claudeSession, transcript, model, ctxPct, ctxSize,
-                                    limits },
+                                    limits, account },
                            now = Date.now()) {
   entry ??= { agents: {} }
   entry.agents ??= {}
@@ -114,11 +145,13 @@ export function applyEvent(entry, { action, claudeSession, transcript, model, ct
      things: each session only reports when it re-renders, so per-session
      display meant every tab showed a snapshot from a different moment and the
      weekly number changed as you switched tabs. The server picks the freshest
-     across all sessions — see limitsAt in annotateWaiting. */
+     across the sessions of one account — see freshestLimits. */
   if (model !== undefined) entry.model = model
   if (ctxPct !== undefined) entry.ctxPct = ctxPct
   if (ctxSize) entry.ctxSize = ctxSize
-  if (limits && Object.keys(limits).length) { entry.limits = limits; entry.limitsAt = now }
+  if (limits && Object.keys(limits).length) {
+    entry.limits = limits; entry.limitsAt = now; entry.limitsAccount = account || ''
+  }
 
   /* A status report is the status line talking, not the agent. It says nothing
      about whether a turn is running, and it arrives whether or not anything is

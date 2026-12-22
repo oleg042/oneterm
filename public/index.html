@@ -152,6 +152,9 @@ body.norail aside{display:none}
 .chip.on{color:var(--accent)}
 .chip .hl{opacity:.45;transition:opacity var(--sp) var(--ease)}
 .chip.on .hl{opacity:1}
+/* The open tab lives in this folder while you are browsing another one (or Now): the line is
+   halfway to "on" — a tint of the accent, quieter than the folder you are viewing. */
+.chip.holds .hl{color:var(--accent);opacity:.55}
 .chip .ci{flex:none;position:relative;width:20px;height:20px;display:flex;align-items:center;justify-content:center}
 .chip .cn{display:none;flex:1;min-width:0;font-size:13px;line-height:1.2;word-break:break-word;overflow:hidden;
   -webkit-box-orient:vertical;-webkit-line-clamp:2}
@@ -210,6 +213,10 @@ body.folder-dragging .chip{user-select:none;cursor:grabbing}
 .fmenu button{display:block;width:100%;text-align:left;padding:7px 10px;border-radius:5px;font-size:13px;color:var(--ink)}
 .fmenu button:hover,.fmenu button:focus-visible{background:var(--raise);outline:none}
 .fmenu button.del{color:var(--err)}
+/* The account dropdown is the same menu, with a tick on the one picked. */
+.amenu{min-width:180px}
+.amenu button[aria-checked="true"]::after{content:'✓';float:right;margin-left:16px;color:var(--accent)}
+.amenu button.add{color:var(--muted);border-top:1px solid var(--line);border-radius:0 0 5px 5px}
 .fsure{width:min(400px,92vw);padding:18px}
 .fst{font-size:14px;font-weight:500;color:var(--ink);word-break:break-word}
 .fsb{margin-top:6px;font-size:13px;line-height:1.5;color:var(--muted)}
@@ -397,6 +404,7 @@ body.rail-dragging .sess .x,body.rail-dragging .sess .br{opacity:0}
 .meters{display:flex;flex-direction:column;gap:6px;padding:10px 12px 4px;margin-top:4px;
   border-top:1px solid var(--line)}
 .meters:empty{display:none}
+.mwho{font-family:var(--mono);font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
 .meter{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:9px;
   letter-spacing:.05em;color:var(--faint)}
 .meter .lab{flex:none;width:14px}
@@ -412,6 +420,14 @@ body.rail-dragging .sess .x,body.rail-dragging .sess .br{opacity:0}
   transition:background var(--sp) var(--ease),color var(--sp) var(--ease),opacity var(--sp)}
 .ico:hover{background:var(--raise);color:var(--ink)}
 .ico.muted{opacity:.35}
+.ico.restore,.ico.closed{width:auto;min-width:30px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;gap:3px;color:var(--accent)}
+.ico.restore[hidden],.ico.closed[hidden]{display:none}
+.ico.restore em,.ico.closed em{font-style:normal;font-family:var(--mono);font-size:9.5px;color:var(--muted)}
+.ico.restore:hover,.ico.closed:hover{color:var(--ink)}
+.ico.restore:disabled{opacity:.5;cursor:progress}
+.closedall{padding:4px 10px;border-radius:var(--r);font-size:11px;color:var(--muted);
+  border:1px solid var(--line2);transition:background var(--sp) var(--ease),color var(--sp) var(--ease)}
+.closedall:hover{background:var(--raise);color:var(--ink)}
 /* The awake switch, bottom-right of the rail. OFF is exactly as quiet as the
    icons beside it. ON is the loudest thing in the rail on purpose: a closed
    MacBook that will not sleep gets hot in a bag and drains its battery, so it
@@ -628,6 +644,8 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
     <button class="railbtn" id="skillsBtn"><i class="g">&#9671;</i><span>Skills</span><span class="k" id="skillCount"></span></button>
       <button class="railbtn" id="resumeBtn"><i class="g">&#8635;</i><span>Resume session</span></button>
     <div class="iconrow">
+      <button class="ico restore" id="restoreBtn" hidden title="Restore tabs"><span>&#8634;</span><em id="restoreCount"></em></button>
+      <button class="ico closed" id="closedBtn" hidden title="Recently closed"><span>&#8630;</span><em id="closedCount"></em></button>
       <button class="ico" id="themeBtn" title="Light / dark">&#9680;</button>
       <button class="ico" id="soundBtn" title="Sound">&#9834;</button>
       <button class="awake" id="awakeBtn" hidden><i></i><span>awake</span></button>
@@ -677,6 +695,10 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
       <span style="flex:1"></span>
       <span style="font-size:11px;color:var(--faint)" id="skillTabCount"></span>
     </div>
+    <div class="opts" id="resumeAccount" hidden>
+      <span style="font-size:12px;color:var(--muted)">Resume on</span>
+      <div class="seg"><button type="button" id="resumeAcctBtn" aria-haspopup="menu">Main &#9662;</button></div>
+    </div>
     <div class="qwrap"><input class="q" id="pq" placeholder="Skills, projects, sessions&hellip;" autocomplete="off" spellcheck="false"/></div>
     <div class="rows" id="plist"></div>
     <div class="hintline" id="phints"></div>
@@ -694,11 +716,23 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
   </div>
 </div>
 
+<div class="scrim" id="closedsheet">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="closedTitle">
+    <div class="opts">
+      <span id="closedTitle" style="font-size:12px;color:var(--muted)">Recently closed</span>
+      <span style="flex:1"></span>
+      <button type="button" class="closedall" id="reopenAllBtn">Reopen all</button>
+    </div>
+    <div class="rows" id="closedList"></div>
+    <div class="hintline"><span>click a tab to reopen it</span><span><kbd>esc</kbd> close</span></div>
+  </div>
+</div>
+
 <div class="scrim" id="newsheet">
   <div class="sheet">
     <div class="opts">
       <div class="seg" id="cmdseg">
-        <button data-cmd="claude" aria-pressed="true">Claude</button>
+        <button data-cmd="claude" aria-pressed="true" id="claudeBtn" aria-haspopup="menu" title="Claude Code — click to pick the account">Claude &#9662;</button>
         <button data-cmd="deepseek" aria-pressed="false" title="Claude Code on the DeepSeek API">DeepSeek</button>
         <button data-cmd="shell" aria-pressed="false">Shell</button>
       </div>
@@ -807,6 +841,8 @@ document.fonts.ready.then(async () => {
 
 let sessions = [], active = localStorage.getItem('oneterm-active'), ws = null
 let retry = 0, retryTimer = null, wantId = null
+let restorable = 0, restoreBusy = false       // snapshot tabs missing from the rail
+let closedTabs = [], closedOpen = false, reopenBusy = false  // recently closed tabs (tabs.json closed list)
 /* Folders (folders.mjs, loaded below like groups.mjs). `folders` is the host's
    list, as of the last poll; `viewed` is the folder whose tabs the rail shows
    ('' is Main — a tab in no folder). The terminal is NOT tied to it: you can
@@ -820,6 +856,9 @@ let folders = [], viewed = '', booted = false
    folder you were last in, so a new tab still lands there (and in Now). */
 let nowIds = [], nowView = false
 const NOW = '@now'                 // the Now chip's id in chipAt/setOver; never a folder id (FOLDER_ID has no '@')
+// The extra Claude accounts (names only), and the one new tabs open on ('' is the main login).
+let accounts = []
+let newAccount = localStorage.getItem('oneterm-account') || ''
 let skills = [], projects = [], conversations = []
 /* Past Claude Code conversations from EVERY folder. Its own /resume is
    scoped to the directory you launched in, so resuming something from
@@ -1296,6 +1335,8 @@ function chipEl(id, name, counts){
 function setChip(c, id, name, counts){
   const on = id === viewed && !nowView
   c.classList.toggle('on', on)
+  // the folder that holds the open tab, when that is not the folder you are viewing
+  c.classList.toggle('holds', !on && tabFolder(active) === id)
   if (on) c.setAttribute('aria-current', 'true'); else c.removeAttribute('aria-current')
   c.dataset.name = name
   // the dot, and what it says: "oneterm · 1 needs you · 2 working", as the tooltip while folded and to a screen reader
@@ -1462,7 +1503,14 @@ function startFolderRename(id){
   }
 }
 
-function closeFolderMenu(){ if (!fmenu) return; fmenu.remove(); fmenu = null; settleStrip() }
+function closeFolderMenu(){
+  if (!fmenu) return
+  // The account menu sits on a sheet: if the focus was in it, give it back to the sheet's box, or Esc
+  // leaves it on a removed button and typing goes nowhere.
+  const refocus = fmenu.anchor && openSheet && fmenu.contains(document.activeElement)
+  fmenu.remove(); fmenu = null; settleStrip()
+  if (refocus) $(openSheet === 'palette' ? 'pq' : 'nq').focus()
+}
 function openFolderMenu(x, y, id){
   const f = folders.find(z => z.id === id); if (!f) return
   closeFolderMenu()
@@ -1524,9 +1572,11 @@ addEventListener('keydown', e => {
     b[(b.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : b.length - 1)) % b.length].focus()
   }
 }, true)
-addEventListener('pointerdown', e => { if (fmenu && !fmenu.contains(e.target)) closeFolderMenu() }, true)
+addEventListener('pointerdown', e => { if (fmenu && !fmenu.contains(e.target) && !fmenu.anchor?.contains(e.target)) closeFolderMenu() }, true)
 addEventListener('blur', closeFolderMenu); addEventListener('resize', closeFolderMenu)
-addEventListener('scroll', closeFolderMenu, true)
+// The folder menu is pinned to a rail row, so a scroll strands it. The account menu hangs off a sheet
+// button that never moves, and a working agent behind the sheet scrolls all the time.
+addEventListener('scroll', () => { if (!fmenu?.anchor) closeFolderMenu() }, true)
 {
   const rail = $('rail')
   // The one way in. On a folder chip the same double-click means "rename" once the strip is open
@@ -2130,7 +2180,10 @@ async function refresh(){
   const list = Array.isArray(raw) ? raw : raw.sessions
   if (!Array.isArray(list)) return
   const nextFolders = Array.isArray(raw) ? [] : (raw.folders ?? [])
+  const nextAccounts = Array.isArray(raw) ? [] : (raw.accounts ?? [])
   const nextNow = Array.isArray(raw?.now) ? raw.now : nowIds
+  const nextRestorable = Array.isArray(raw) ? 0 : (raw.restorable ?? 0)
+  const nextClosed = Array.isArray(raw?.closed) ? raw.closed : closedTabs
   // Across a layout write, or during one: the answer may predate it.
   if (seq !== layoutSeq || layoutWriting) return
   if (drag || renaming) return                               // a press began while the answer was on its way: the next poll has it
@@ -2202,11 +2255,16 @@ async function refresh(){
   // ctxPct and model belong here too: paintRail only runs when this changes,
   // so a bar left out of the signature would draw once and then sit frozen.
   const sig = JSON.stringify([list.map(s => [s.id, s.label, s.cwd, s.waiting, s.working, s.cmd, s.skip,
-                                             s.ctxPct, s.model, s.group, s.folder, s.convId,
+                                             s.ctxPct, s.model, s.group, s.folder, s.convId, s.account,
                                              (activity.get(s.id)||{}).doneUnseen]),
-                              nextFolders.map(f => [f.id, f.name]), nextNow])
+                              nextFolders.map(f => [f.id, f.name]),
+                              nextAccounts.map(a => [a.id, a.name]), nextNow, nextRestorable,
+                              nextClosed.map(c => [c.key, c.label, c.closedAt, c.folder])])
   const changed = sig !== lastSig; lastSig = sig
-  sessions = list; folders = nextFolders; nowIds = nextNow
+  sessions = list; folders = nextFolders; accounts = nextAccounts; nowIds = nextNow
+  restorable = nextRestorable; closedTabs = nextClosed
+  paintRestore(); paintClosed()
+  paintAccountPick()
   // the folder you were in is gone (deleted here or in another window): Main
   let snapped = false
   if (viewed && !folders.some(f => f.id === viewed)){ viewed = ''; persistView(); snapped = true }
@@ -2266,7 +2324,7 @@ function fmtReset(ts){
     : ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()] + ' ' + hhmm
 }
 
-/* The account's rate-limit windows. Claude Code sends only the windows that
+/* One account's rate-limit windows. Claude Code sends only the windows that
    apply, so this renders whatever arrived — two on a plan account, three
    behind a spend limit — rather than reserving rows for numbers that may not
    exist. There is no model-scoped window in the payload at all, so no
@@ -2275,12 +2333,14 @@ const METERS = [['5h', 'five_hour', '5-hour'], ['7d', 'seven_day', 'weekly'],
                 ['$', 'spend_limit', 'spend']]
 function paintMeters(){
   const box = $('meters'); if (!box) return
-  // Prefer the session you are looking at: with two accounts in play the
-  // windows genuinely differ, and the ones on screen should be its own.
-  const src = sessions.find(x => x.id === active && x.limits) ?? sessions.find(x => x.limits)
-  const L = src?.limits
-  if (!L) { box.innerHTML = ''; return }
-  box.innerHTML = METERS.filter(([, k]) => L[k]).map(([lab, k, name]) => {
+  // The account the tab you are looking at spends, never another one's: with two
+  // subscriptions in play, the wrong quota is worse than no number.
+  const acct = sessions.find(x => x.id === active)?.account || ''
+  const L = sessions.find(x => (x.account || '') === acct && x.limits)?.limits
+  const who = accounts.length
+    ? '<div class="mwho">' + esc(accountName(acct)) + (L ? '' : ' · no usage yet') + '</div>' : ''
+  if (!L) { box.innerHTML = acct ? who : ''; return }
+  box.innerHTML = who + METERS.filter(([, k]) => L[k]).map(([lab, k, name]) => {
     const w = L[k], [h, sat] = ctxRamp(w.pct)
     return '<div class="meter" title="' + name + ' limit — ' + w.pct + '% used'
          + (w.resets ? ', resets ' + new Date(w.resets * 1000).toLocaleString() : '') + '">'
@@ -2323,6 +2383,7 @@ function paintRail(){
   $('cwd').textContent = cur ? tilde(cur.cwd) : ''
   paintTitle()
   $('skipflag').textContent = cur?.skip ? 'permissions skipped' : ''
+  paintMeters()                 // switching tabs may switch account
 }
 
 /* State comes from the SERVER for every session, attached or not. Client-side
@@ -2342,11 +2403,13 @@ function rowEl(s){
   el.title = s.cwd
       + (typeof s.ctxPct === 'number'
           ? `  ·  ${s.model || 'claude'}, ${s.ctxPct}% of context used` : '')
+      + (s.account ? '  ·  account: ' + accountName(s.account) : '')
       + (s.skip ? '  ·  permissions skipped' : '') + '  ·  double-click to rename'
   el.innerHTML =
       '<i class="d ' + st + '"></i><span class="txt">' +
       '<span class="t"><span class="nm">' + esc(s.label) + '</span>' +
-      '<i class="tag">' + (s.cmd === 'claude' ? (s.provider === 'deepseek' ? 'ds' : 'cc') : 'sh') + '</i>' +
+      '<i class="tag">' + (s.cmd !== 'claude' ? 'sh' : s.provider === 'deepseek' ? 'ds'
+        : s.account ? 'cc·' + esc(accountName(s.account).slice(0, 1)) : 'cc') + '</i>' +
       /* Only once the host knows the id: a button that copies nothing, or
          copies a guess, is worse than no button. */
       (s.cmd === 'claude' && s.convId
@@ -2516,16 +2579,71 @@ async function switchTo(id, force = false){
   paintRail(); connect(id)
 }
 async function newSession(cmd, cwd, skip, resume){
+  const account = cmd === 'claude' ? pickedAccount() : ''
   const r = await post('/new?cmd=' + cmd + '&cwd=' + encodeURIComponent(cwd || '') +
     '&skip=' + (skip ? 1 : 0) + '&cols=' + term.cols + '&rows=' + term.rows +
     (resume ? '&resume=' + encodeURIComponent(resume) : '') +
+    (account ? '&account=' + account : '') +
     (viewed ? '&folder=' + viewed : ''))      // it opens in the folder you are looking at
-  if (!r?.id){ toast(r?.error === 'no_such_directory' ? 'no such directory: ' + (r.cwd||'') : "couldn't start that session"); return }
+  if (!r?.id){ toast(r?.error === 'no_such_directory' ? 'no such directory: ' + (r.cwd||'')
+    : r?.error === 'no_such_account' ? 'that account is no longer set up' : "couldn't start that session"); return }
+  await showNewTab(r.id)
+}
+async function showNewTab(id){
   hideOverlay(); await refresh()
-  if (nowView) await addToNow([r.id], { quiet: true })     // opened while looking at Now: it is something you are on now
-  active = r.id; localStorage.setItem('oneterm-active', r.id); writeHash(r.id)
-  viewTab(r.id)
-  paintRail(); connect(r.id)
+  if (nowView) await addToNow([id], { quiet: true })     // opened while looking at Now: it is something you are on now
+  active = id; localStorage.setItem('oneterm-active', id); writeHash(id)
+  viewTab(id)
+  paintRail(); connect(id)
+}
+
+/* ── which account a new Claude tab spends ───────────────────────────────
+   '' is the main login. The choice is remembered, and written on the button
+   whenever there is more than one, so it is never made out of sight. */
+const pickedAccount = () => accounts.some(a => a.id === newAccount) ? newAccount : ''
+function accountName(id){
+  return id ? (accounts.find(a => a.id === id)?.name ?? 'removed') : 'Main'
+}
+function paintAccountPick(){
+  const name = accountName(pickedAccount())
+  $('claudeBtn').textContent = (accounts.length ? 'Claude · ' + name : 'Claude') + ' ▾'
+  $('resumeAcctBtn').textContent = name + ' ▾'
+}
+function pickAccount(id){
+  newAccount = id; localStorage.setItem('oneterm-account', id)
+  paintAccountPick(); render()
+  ;(openSheet === 'palette' ? $('pq') : $('nq')).focus()
+}
+function openAccountMenu(anchor){
+  if (fmenu?.anchor === anchor){ closeFolderMenu(); return }
+  closeFolderMenu()
+  const m = document.createElement('div'); m.className = 'fmenu amenu'; m.setAttribute('role', 'menu')
+  const item = (label, fn) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label
+    b.onclick = () => { closeFolderMenu(); fn() }
+    m.appendChild(b)
+    return b
+  }
+  for (const a of [{ id: '', name: 'Main' }, ...accounts]){
+    const b = item(a.name, () => pickAccount(a.id))
+    b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(a.id === pickedAccount()))
+  }
+  const add = item('+ Add account…', addAccount)
+  add.className = 'add'; add.setAttribute('role', 'menuitem')
+  document.body.appendChild(m)
+  const at = anchor.getBoundingClientRect()
+  m.style.left = Math.max(4, Math.min(at.left, innerWidth - m.offsetWidth - 4)) + 'px'
+  m.style.top = (at.bottom + 6) + 'px'
+  m.anchor = anchor; fmenu = m
+  m.querySelector('[aria-checked="true"]').focus()
+}
+// Signing in is interactive, so the host opens a tab that walks through it.
+async function addAccount(){
+  closeSheet()
+  const r = await post('/accounts/add?cols=' + term.cols + '&rows=' + term.rows +
+    (viewed ? '&folder=' + viewed : ''))
+  if (!r?.id){ toast("couldn't open the sign-in tab"); return }
+  await showNewTab(r.id)
 }
 /* The host decides what a branch is — forked conversation or fresh shell — and
    refuses before creating anything, so a toast is the only failure path here.
@@ -2541,6 +2659,7 @@ async function branchSession(id, { newTab = false } = {}){
       toast(r?.error === 'no_conversation' ? 'nothing to branch yet — send this session a message first'
           : r?.error === 'branch_not_started' ? "this branch hasn't started yet and its source has moved on — send it a message first"
           : r?.error === 'no_such_directory' ? 'that folder is gone: ' + tilde(r.cwd || '')
+          : r?.error === 'no_such_account' ? "this tab's account is no longer set up"
           : "couldn't branch that session", 4200)
       return
     }
@@ -2602,6 +2721,8 @@ function showSheet(which, mode = 'skill'){
   inp.placeholder = paletteMode === 'resume'
     ? 'Resume a conversation, any folder…' : 'Skills and slash commands…'
   $('skillTabs').hidden = !(which === 'palette' && paletteMode === 'skill')
+  $('resumeAccount').hidden = !(which === 'palette' && paletteMode === 'resume' && accounts.length)
+  paintAccountPick()
   /* The hints must match the mode. Offering "favourite" and "read" while
      listing past conversations describes a different screen than the one you
      are actually looking at. */
@@ -2647,6 +2768,7 @@ async function refreshCatalogue(mode){
 }
 function closeSheet(){
   if (!openSheet) return
+  if (fmenu?.anchor) closeFolderMenu()
   $(openSheet === 'palette' ? 'palette' : 'newsheet').classList.remove('open')
   openSheet = null; term.focus()
 }
@@ -2711,7 +2833,8 @@ function paletteItems(){
 }
 function newItems(){
   const out = projects.map(p => ({
-    kind: p.root ? 'root' : newCmd,
+    kind: p.root ? 'root'
+        : newCmd === 'claude' && pickedAccount() ? esc(accountName(pickedAccount()).slice(0, 10)) : newCmd,
     t: p.name, s: tilde(p.path),
     run: () => newSession(newCmd, p.path, skipOn())}))
   /* Anywhere on disk, not just ~/Projects and not just its children. Typing a
@@ -2810,7 +2933,9 @@ for (const b of $('cmdseg').children) b.onclick = () => {
   $('skipwrap').style.opacity = on ? '1' : '.35'
   $('skipbox').disabled = !on
   render()
+  if (newCmd === 'claude') openAccountMenu(b); else closeFolderMenu()
 }
+$('resumeAcctBtn').onclick = () => openAccountMenu($('resumeAcctBtn'))
 $('skipbox').onchange = () => $('skipwrap').classList.toggle('armed', skipOn())
 for (const el of [$('palette'), $('newsheet')])
   el.addEventListener('mousedown', e => { if (e.target === el) closeSheet() })
@@ -2841,7 +2966,7 @@ addEventListener('keydown', e => {
   // to xterm, which with Claude mid-turn means the reflex "close this" keystroke
   // interrupts the agent instead.
   if (!openSheet && docOpen && e.key === 'Escape'){ e.preventDefault(); closeDoc(); return }
-  if (!openSheet) return
+  if (!openSheet || fmenu) return          // an open menu owns the arrows and Enter
   if (e.key === 'Escape'){ e.preventDefault(); closeSheet() }
   else if (e.key === 'ArrowRight' && paletteMode === 'skill'){
     const it = items[sel]                    // the sheet is keyboard-first; the reader was not
@@ -2852,6 +2977,98 @@ addEventListener('keydown', e => {
   else if (e.key === 'Enter'){ e.preventDefault(); go(sel) }
 }, true)
 
+
+/* ── restore: bring back every snapshot tab that is missing ───────────────
+   Hidden unless the host sees tabs in ~/.oneterm/tabs.json that are not in
+   tmux (after a reboot, crash or marooned tmux server). Clicking recreates
+   them with their saved cwd, label, folder, group and conversation. */
+function paintRestore(){
+  const b = $('restoreBtn'), n = restorable
+  b.hidden = !(n > 0)
+  $('restoreCount').textContent = n > 0 ? String(n) : ''
+  b.title = n > 0
+    ? `Restore ${n} tab${n === 1 ? '' : 's'} from before — saved cwd, folder and conversation`
+    : 'Nothing to restore'
+  b.disabled = restoreBusy
+}
+$('restoreBtn').onclick = async () => {
+  if (restoreBusy || restorable < 1) return
+  restoreBusy = true; paintRestore()
+  try {
+    const r = await post('/restore')
+    if (!r || r.error){ toast("couldn't restore the tabs", 4200); return }
+    const n = r.created || 0, skipped = r.skipped?.length || 0, why = r.skipped?.[0]?.why
+    if (n === 0 && skipped) toast(`Couldn't restore: ${skipped} skipped (${why})`, 5000)
+    else toast(skipped
+      ? `Restored ${n} tab${n === 1 ? '' : 's'} — skipped ${skipped} (${why})`
+      : `Restored ${n} tab${n === 1 ? '' : 's'}`, 4500)
+    lastSig = ''
+    await refresh(); paintRail()
+  } finally { restoreBusy = false; paintRestore() }
+}
+
+/* ── recently closed: the tabs you closed, by name and time, one click back ─
+   Kept in ~/.oneterm/tabs.json (`closed`) when /kill closes a tab. The list
+   shows tab label, age, folder and cwd; clicking a row reopens it with its
+   saved folder/account/conversation. Hidden when nothing was closed. */
+function paintClosed(){
+  const b = $('closedBtn'), n = closedTabs.length
+  b.hidden = !(n > 0)
+  $('closedCount').textContent = n > 0 ? String(n) : ''
+  b.title = n > 0
+    ? `${n} recently closed tab${n === 1 ? '' : 's'} — click to see and reopen`
+    : 'No recently closed tabs'
+  if (closedOpen) renderClosed()
+}
+function renderClosed(){
+  const byFolder = new Map(folders.map(f => [f.id, f.name]))
+  $('closedList').innerHTML = closedTabs.length ? closedTabs.map((c, i) => {
+    const age = ago(c.closedAt)
+    const when = age === '0m' ? 'just now' : age + ' ago'
+    const what = c.cmd === 'claude' ? (c.provider === 'deepseek' ? 'deepseek' : 'claude') : 'shell'
+    return '<div class="row" data-i="' + i + '" title="Reopen — closed ' +
+        esc(new Date(c.closedAt).toLocaleString()) + '">' +
+      '<span class="kind">' + esc(when) + '</span>' +
+      '<span class="t">' + esc(c.label) + '</span>' +
+      '<span class="s">' + esc([what, byFolder.get(c.folder) || 'Main', tilde(c.cwd)].join(' · ')) + '</span>' +
+      '</div>'
+  }).join('') : '<div class="empty">no recently closed tabs</div>'
+  $('reopenAllBtn').hidden = !closedTabs.length
+  for (const el of $('closedList').children) if (el.dataset && el.dataset.i !== undefined)
+    el.onclick = () => reopenClosed(closedTabs[Number(el.dataset.i)].key)
+}
+function closeClosed(){
+  if (!closedOpen) return
+  closedOpen = false
+  $('closedsheet').classList.remove('open')
+  term.focus()
+}
+async function reopenClosed(key){
+  if (reopenBusy) return
+  reopenBusy = true
+  try {
+    const r = await post('/reopen' + (key ? '?key=' + encodeURIComponent(key) : ''))
+    if (!r || r.error){ toast("couldn't reopen that tab", 4200); return }
+    const n = r.created || 0, skipped = r.skipped?.length || 0, why = r.skipped?.[0]?.why
+    if (n === 0 && skipped) toast(`Couldn't reopen: ${why}`, 4500)
+    else toast(skipped
+      ? `Reopened ${n} tab${n === 1 ? '' : 's'} — skipped ${skipped} (${why})`
+      : key ? 'Reopened' : `Reopened ${n} tab${n === 1 ? '' : 's'}`, 3500)
+    lastSig = ''
+    if (key && r.id) await showNewTab(r.id)
+    else { await refresh(); paintRail() }
+    if (!closedTabs.length) closeClosed()
+  } finally { reopenBusy = false }
+}
+$('closedBtn').onclick = () => {
+  if (!closedTabs.length) return
+  closedOpen = true
+  renderClosed()
+  $('closedsheet').classList.add('open')
+}
+$('closedsheet').onclick = e => { if (e.target === e.currentTarget) closeClosed() }
+$('reopenAllBtn').onclick = () => reopenClosed('')
+addEventListener('keydown', e => { if (e.key === 'Escape' && closedOpen){ e.preventDefault(); closeClosed() } })
 
 function paintSound(){
   $('soundBtn').classList.toggle('muted', !soundOn)

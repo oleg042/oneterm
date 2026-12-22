@@ -50,6 +50,22 @@ export const WAITING = [
   /New MCP server found/i,
   /\bProceed\?/i,
 ]
+/* Claude Code's idle input box: "❯" at column 0 right under a ─── rule, with
+ * the box's bottom rule somewhere below it. Claude Code HIDES this box while a
+ * question or permission dialog is up, so when it is on screen every prompt
+ * shape above it is transcript, not a live prompt. Text alone cannot tell:
+ * an operator's sent "2. …" answer is echoed as "❯ 2. …", and a reply quoting
+ * a selector carries its indent and its footer (two amber tabs, 2026-12-16). */
+const RULE_LINE = /^─{10,}\s*$/
+export function idleInputBox(text) {
+  const lines = text.split('\n')
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (/^❯(\s|$)/.test(lines[i]) && RULE_LINE.test(lines[i - 1])
+        && lines.slice(i + 1).some(l => RULE_LINE.test(l))) return true
+  }
+  return false
+}
+
 /* Deliberately NOT matched: "N MCP servers need authentication". That is a
  * BANNER printed once at startup and it lives on screen forever, so matching it
  * pinned a session to "needs you" for its whole life — including while it was
@@ -194,8 +210,10 @@ export function classify(tail, cmd) {
     : undefined
   const bgRe = isClaude ? BACKGROUND.find(re => re.test(live)) : undefined
   const waitRe = WAITING.find(re => re.test(liveTail(tail)))
+  const boxUp = isClaude && idleInputBox(live)
   return {
-    waiting: !!waitRe && !fgRe,          // actively printing is never "needs you"
+    // actively printing is never "needs you", nor is anything above an idle input box
+    waiting: !!waitRe && !fgRe && !boxUp,
     fg: !!fgRe,
     bg: !!bgRe,
     working: !!(fgRe || bgRe),

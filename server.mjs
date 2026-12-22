@@ -30,7 +30,7 @@ import { classify, liveTail, LIVE_LINES, paneWindow, processTable, claudePid } f
 // copy of it. This one has been wrong twice, so it is the last place to allow
 // a second implementation to drift.
 import { hookWorking as agentsWorking, applyEvent, decideWorking, pruneAgents, registryStatus, registrySessionId,
-         tailDiffArms } from './agentstate.mjs'
+         tailDiffArms, freshestLimits } from './agentstate.mjs'
 // What a branch is called, which conversation it forks and where it lands —
 // pure, so test/branch.test.mjs runs the decisions that ship.
 import { branchLabel, conversationIdFromTranscript, orderAfter, CONV_ID } from './branch.mjs'
@@ -44,9 +44,15 @@ import { createFolderStore } from './folderstore.mjs'
 // Now: the tabs you are working on right now, a list of its own across folders (now.mjs, nowstore.mjs).
 import { addNow, dropNow, orderNow, validTab } from './now.mjs'
 import { createNowStore } from './nowstore.mjs'
+// The tab snapshot: the last known rail on disk, so a reboot/crash can be
+// restored with one click (tabsnap.mjs + snapstore.mjs).
+import { updateSnapshot, missingSnapshotTabs, serializeSnapshot } from './tabsnap.mjs'
+import { createSnapStore } from './snapstore.mjs'
 // The awake switch: reading pmset, and the exact commands its sudoers rule allows.
 import { parseSleepDisabled, pmsetArgs, PMSET, sudoersRule, rootInstallCommand, osascriptArgs } from './sleep.mjs'
 import { userInfo } from 'node:os'
+// Extra Claude subscriptions: names in a file, tokens in the Keychain.
+import { accountsFile, readAccounts, validAccount } from './accounts.mjs'
 
 const execFileP = promisify(execFile)
 const ROOT = dirname(fileURLToPath(import.meta.url))
@@ -58,6 +64,13 @@ const PREFIX = 'oneterm_'
  * API key from the Keychain and points Claude Code at DeepSeek; it is also what
  * the `deepseek` shell function calls, so the settings live in one place. */
 const DEEPSEEK_BIN = join(process.env.HOME || '', '.claude/bin/deepseek')
+/* A tab on an extra account is a CLAUDE tab too, launched through a script
+ * that hands claude that account's token. No account is the main login. */
+const ACCOUNTS_FILE = accountsFile()
+const ACCOUNT_BIN = join(ROOT, 'bin', 'claude-account.sh')
+const ADD_ACCOUNT_BIN = join(ROOT, 'bin', 'add-account.mjs')
+const knownAccount = id => readAccounts(ACCOUNTS_FILE).some(a => a.id === id)
+const shq = s => `'${String(s).replace(/'/g, `'\\''`)}'`
 
 /* launchd gives us a bare PATH, so never rely on it — resolve real paths once. */
 const TMUX = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux']
@@ -87,16 +100,16 @@ async function listSessions() {
                '#{@oneterm_label}', '#{@oneterm_cwd}', '#{@oneterm_cmd}',
                '#{@oneterm_skip}', '#{@oneterm_order}', '#{@oneterm_group}',
                '#{pane_current_path}', '#{pane_pid}', '#{alternate_on}',
-               '#{@oneterm_provider}', '#{@oneterm_folder}'].join(D)
+               '#{@oneterm_provider}', '#{@oneterm_folder}', '#{@oneterm_account}'].join(D)
   const out = await tmux(['list-sessions', '-F', fmt])
-  const FIELDS = 14
+  const FIELDS = 15
   return out.split('\n').filter(l => l.startsWith(PREFIX)).map(line => {
     const parts = line.split(D)
     // A row with the wrong field count means something injected the delimiter.
     // Drop it rather than render shifted fields as if they were real.
     if (parts.length !== FIELDS) { console.warn('[skip malformed row]', parts[0]); return null }
     const [name, created, attached, label, cwd, cmd, skip, order, group, livePath,
-           panePid, alt, provider, folder] = parts
+           panePid, alt, provider, folder, account] = parts
     return { id: name.slice(PREFIX.length), name,
              created: Number(created) * 1000, attached: attached !== '0',
              label: label || name, cmd: cmd || 'shell',
@@ -104,6 +117,8 @@ async function listSessions() {
              // Which API a claude tab runs on. Only 'deepseek' is a value; anything
              // else (including unset) is the Claude subscription, which has no badge.
              provider: provider === 'deepseek' ? 'deepseek' : null,
+             // Which subscription a claude tab spends. null is the main login.
+             account: validAccount(account) ? account : null,
              order: order === '' || order === undefined ? null : Number(order),
              // Exactly the minted shape or nothing: a hand-set or garbage
              // value is no group, never something the page has to guess at.
@@ -226,7 +241,7 @@ function panePulse(s, tail, c) {
 // process.env.HOME, not the HOME const — that is declared further down the
 // file and this line runs at module load, so referencing it would be a
 // temporal dead zone ReferenceError at boot. node --check does not catch it.
-const HOOK_FILE = join(process.env.HOME, '.oneterm', 'agent-state.json')
+const HOOK_FILE = process.env.ONETERM_AGENT_STATE_FILE || join(process.env.HOME, '.oneterm', 'agent-state.json')
 /* Keyed by OUR session id, but each entry holds a map of CLAUDE session ids,
  * because ONETERM_SESSION is stamped on the tmux session and is therefore
  * inherited by every pane, window and subprocess inside it. Two `claude`
@@ -294,11 +309,11 @@ function saveHookState() {
 }
 /* start -> a turn began · stop -> it ended · session -> just the id linkage.
  * SubagentStop never reaches here: the hook drops anything carrying agent_id. */
-function applyAgentEvent({ id, action, detail, claudeSession, transcript, model, ctxPct, ctxSize, limits }) {
+function applyAgentEvent({ id, action, detail, claudeSession, transcript, model, ctxPct, ctxSize, limits, account }) {
   if (!id) return false
   const before = hookState.get(id)?.transcript
   const entry = applyEvent(hookState.get(id),
-                           { action, claudeSession, transcript, model, ctxPct, ctxSize, limits })
+                           { action, claudeSession, transcript, model, ctxPct, ctxSize, limits, account })
   hookState.set(id, entry)
 
   /* A branch's lineage (@oneterm_fork_of/_at) describes the conversation the
@@ -337,41 +352,15 @@ function applyAgentEvent({ id, action, detail, claudeSession, transcript, model,
  * every flip together with the evidence that caused it: which pattern matched,
  * and what the bottom of the pane actually said. Transitions only — logging
  * every poll would bury the one line that matters. */
-/* The newest rate-limit reading any session has reported.
- *
- * These windows are the ACCOUNT's, not a session's, but they only arrive when
- * some session re-renders its status line — so every session holds a snapshot
- * from a different moment. Showing each session its own made the weekly number
- * change as you switched tabs, which reads as a bug because it is one: the
- * quota did not move, the observation time did. Newest wins, for everyone.
- *
- * With two accounts in play this shows whichever reported last rather than
- * per-account values. That is a real limitation and a deliberate trade: the
- * flicker was certain and observed, the second account is hypothetical. */
-function freshestLimits() {
-  /* Merged PER WINDOW, not per report. Claude Code omits a window entirely
-     when it has just rolled over — three sessions here reported seven_day
-     alone right after the 5-hour reset — so taking one session's object
-     wholesale made the 5h meter vanish for every tab the moment one of those
-     reports happened to be the newest. A report that is silent about a window
-     is not evidence that the window is gone. */
-  const out = {}
-  const at = {}
-  for (const v of hookState.values()) {
-    const seen = v?.limitsAt ?? 0
-    for (const [k, w] of Object.entries(v?.limits ?? {})) {
-      if (seen >= (at[k] ?? -1)) { out[k] = w; at[k] = seen }
-    }
-  }
-  /* A window whose reset time has passed is obsolete by definition: the window
-     rolled over and this number describes the previous one. Drop it rather
-     than show a stale bar, and let the next report re-establish it. */
-  const now = Date.now()
-  for (const [k, w] of Object.entries(out)) {
-    if (w?.resets && w.resets * 1000 < now) delete out[k]
-  }
-  return Object.keys(out).length ? out : undefined
-}
+
+/* The state log quotes the bottom of the pane, and the log is world-readable
+ * and never rotated, so anything secret-shaped is cut out first. Signing in an
+ * extra account prints its token into a shell tab, and a shell tab's state is
+ * read off exactly that text. BEFORE the 180-character cut: after it, the
+ * sk-ant prefix is gone and only the body is left to match. */
+const redactSecrets = t => String(t)
+  .replace(/sk-ant-[A-Za-z0-9_-]+/g, 'sk-ant-[redacted]')
+  .replace(/[A-Za-z0-9_-]{40,}/g, '[redacted]')
 
 const prevState = new Map()
 function logState(s, why, tail) {
@@ -382,7 +371,7 @@ function logState(s, why, tail) {
   console.log(`[state] ${s.name} ${s.cmd}`
     + ` work ${p.working ? 1 : 0}->${s.working ? 1 : 0}`
     + ` wait ${p.waiting ? 1 : 0}->${s.waiting ? 1 : 0}`
-    + ` via ${why} | ${JSON.stringify(liveTail(tail, 3).slice(-180))}`)
+    + ` via ${why} | ${JSON.stringify(redactSecrets(liveTail(tail, 3)).slice(-180))}`)
 }
 let sessionCache = { at: 0, data: null }, sessionGen = 0
 async function sessionsCached() {
@@ -416,12 +405,59 @@ const folderStore = createFolderStore(FOLDERS_FILE)
 const NOW_FILE = process.env.ONETERM_NOW_FILE || join(process.env.HOME, '.oneterm', 'now.json')
 const nowStore = createNowStore(NOW_FILE)
 
+/* The tab snapshot: the rail as it last stood, kept in ~/.oneterm/tabs.json.
+   Unlike tmux options, it outlives a reboot. Entries whose tmux session died
+   without a /kill stay as missing and the Restore button recreates them —
+   same cwd, label, folder, group, order, permissions and conversation. */
+const SNAPSHOT_FILE = process.env.ONETERM_SNAPSHOT_FILE || join(process.env.HOME, '.oneterm', 'tabs.json')
+const snapStore = createSnapStore(SNAPSHOT_FILE)
+const pendingKills = new Set()        // ids closed through /kill since the last flush
+const pendingConv = new Map()         // restored tab id -> conv id until its hook reports
+let snapTimer = null, snapRunning = Promise.resolve()
+
+function scheduleSnapshot(delay = 900){
+  // Coalesce, never push back: /agent-event status reports arrive every few
+  // seconds per busy tab, and a reset timer would starve the snapshot for as
+  // long as any tab is busy.
+  if (snapTimer) return
+  snapTimer = setTimeout(() => {
+    snapTimer = null
+    snapRunning = snapRunning
+      .then(() => layoutWrite(flushSnapshot))
+      .catch(e => console.warn('[snapshot]', e?.message ?? e))
+  }, delay)
+}
+
+function snapshotLive(list){
+  return list.map(s => {
+    let convId
+    if (s.cmd === 'claude'){
+      const hookConv = conversationIdFromTranscript(hookState.get(s.id)?.transcript)
+      if (hookConv) pendingConv.delete(s.id)
+      convId = hookConv || pendingConv.get(s.id) || undefined
+    }
+    return { ...s, convId }
+  })
+}
+
+async function flushSnapshot(){
+  const killed = new Set(pendingKills); pendingKills.clear()
+  const list = (await listSessions()).filter(s => !killed.has(s.id))
+  const liveIds = new Set(list.map(s => s.id))
+  for (const id of [...pendingConv.keys()]) if (!liveIds.has(id)) pendingConv.delete(id)
+  const next = updateSnapshot(snapStore.get(), snapshotLive(list), nowStore.get(), { killed })
+  if (serializeSnapshot(next) !== snapStore.text()) await snapStore.save(next)
+}
+
+const restorableCount = live => missingSnapshotTabs(snapStore.get(), live).length
+
 /* A layout change, at its start AND its end: a read that began before or
    during it is not cacheable. Only for what changes the layout — the status
    line's /agent-event fires every few seconds per busy tab, and counting it
    would leave hardly any read cacheable at all. */
-const LAYOUT_MUTATIONS = new Set(['/new', '/kill', '/rename', '/reorder', '/branch',
-                                  '/file', '/folder/new', '/folder/rename', '/folder/delete', '/folder/reorder'])
+const LAYOUT_MUTATIONS = new Set(['/new', '/kill', '/rename', '/reorder', '/branch', '/accounts/add',
+                                  '/file', '/folder/new', '/folder/rename', '/folder/delete', '/folder/reorder',
+                                  '/restore', '/reopen'])
 function layoutChanged() { sessionGen++; sessionCache = { at: 0, data: null } }
 /* Layout writes run one at a time, and reads wait for the one in flight. */
 let layoutBusy = Promise.resolve()
@@ -466,6 +502,7 @@ async function reconcileKinds(list) {
     s.cmd = next
     kindMiss.delete(s.name)
     tmux(['set-option', '-t', s.name, '@oneterm_cmd', next])   // tmux is the store
+    scheduleSnapshot(300)
     // Whatever the old rule latched or baselined belongs to the old rule.
     workingUntil.delete(s.name); lastTail.delete(s.name); lastAlt.delete(s.name)
   }
@@ -494,7 +531,11 @@ async function annotateWaiting(list) {
       })
 
       s.working   = d.working
-      s.waiting   = c.waiting
+      /* Claude Code's own registry says "waiting" ("input needed") exactly while
+         a dialog is open on you — the process's answer, not a reading of the
+         screen. The pane check stays as the net for an older Claude Code with
+         no entry, and for any dialog the registry might not flag. */
+      s.waiting   = registry === 'waiting' || c.waiting
       s.latchMs   = d.latched ? pane.latchMs : 0  // an event needs no blink tolerance
       s.stateFrom = d.from                        // the ACTUAL decider
       // What says it is not working — the page only chimes on evidence.
@@ -512,12 +553,12 @@ async function annotateWaiting(list) {
          Claude Code). A shell has none, even one that used to run claude. */
       s.convId = s.cmd !== 'claude' ? undefined
         : registrySessionId(entry, who) ?? conversationIdFromTranscript(hs?.transcript) ?? undefined
-      /* NOT hs.limits. These windows belong to the ACCOUNT, not the session,
+      /* NOT hs.limits. These windows belong to the tab's ACCOUNT, not the session,
          and a session only reports them when it happens to re-render — so
          per-session values are just snapshots from different moments, and the
          weekly number visibly changed as you switched tabs. Every session gets
-         the newest reading anyone has. */
-      s.limits = freshestLimits()
+         the newest reading anyone on its account has. */
+      s.limits = freshestLimits(hookState.values(), s.account ?? '')
 
       if (d.quietSince === null) hookQuiet.delete(s.name)
       else hookQuiet.set(s.name, d.quietSince)
@@ -715,7 +756,7 @@ async function readConversations() {
   return data
 }
 
-async function createSession({ id, cmd, cwd, cols, rows, skip, resume, fork, label, provider, folder }) {
+async function createSession({ id, cmd, cwd, cols, rows, skip, resume, fork, label, provider, folder, account, run }) {
   const name = PREFIX + id
 /* What a dead TUI leaves behind.
  *
@@ -741,7 +782,9 @@ const TTY_RESET = "stty sane 2>/dev/null; printf '\\033[?1000l\\033[?1002l\\033[
      --resume <id>. The id comes from the transcript's own sessionId, and the
      session is created with that conversation's cwd, so the agent wakes up
      where it left off rather than wherever the picker was opened from. */
-  const agentBin = provider === 'deepseek' ? `'${DEEPSEEK_BIN.replace(/'/g, `'\\''`)}'` : 'claude'
+  const agentBin = provider === 'deepseek' ? shq(DEEPSEEK_BIN)
+    : account ? `${shq(ACCOUNT_BIN)} ${account}`          // validated: it lands on a command line
+    : 'claude'
   const claudeCmd = agentBin
     + (skip ? ' --dangerously-skip-permissions' : '')
     + (resume ? ` --resume ${resume}` : '')
@@ -774,11 +817,15 @@ const TTY_RESET = "stty sane 2>/dev/null; printf '\\033[?1000l\\033[?1002l\\033[
    * @oneterm_label is deliberately NOT touched: the tab keeps its name. */
   const inner = cmd === 'claude'
     ? `${claudeCmd}; ${TTY_RESET}; ${TMUX} set-option -t ${name} @oneterm_cmd shell 2>/dev/null; ` +
-      // a shell is on no provider: drop the DeepSeek badge along with the CC one
+      // a shell is on no provider or account: drop those badges along with the CC one
       `${TMUX} set-option -t ${name} -u @oneterm_provider 2>/dev/null; ` +
+      `${TMUX} set-option -t ${name} -u @oneterm_account 2>/dev/null; ` +
       `echo; echo "[oneterm] claude exited — this tab is now a shell. ` +
-      `run 'claude --continue' to pick up where you left off."; exec ${SHELL} -l`
-    : `exec ${SHELL} -l`
+      (account ? `Plain 'claude' here uses your MAIN login; to stay on this account, resume with ⌘⇧R."`
+               : `run 'claude --continue' to pick up where you left off."`) +
+      `; exec ${SHELL} -l`
+    // `run` is the host's own one-off (adding an account), never a request's text
+    : run ? `${run}; exec ${SHELL} -l` : `exec ${SHELL} -l`
   // -d: create detached, so creation never depends on a client being ready.
   // -e: the inner shell inherits the HOST's environment, not the attach
   //     client's — so ONETERM_* set at attach time never reached the shell.
@@ -818,6 +865,8 @@ const TTY_RESET = "stty sane 2>/dev/null; printf '\\033[?1000l\\033[?1002l\\033[
               (skip && cmd === 'claude') ? '1' : '0'])
   if (provider === 'deepseek' && cmd === 'claude')
     await tmux(['set-option', '-t', name, '@oneterm_provider', 'deepseek'])
+  if (account && cmd === 'claude')
+    await tmux(['set-option', '-t', name, '@oneterm_account', account])
   // '' / undefined is Main: no option at all. Callers run inside layoutWrite,
   // so no poll sees the tab before it has its folder.
   if (folder) await tmux(['set-option', '-t', name, '@oneterm_folder', folder])
@@ -1106,9 +1155,9 @@ const ALLOWED_ORIGINS = new Set([
   `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`, `http://[::1]:${PORT}`,
 ])
 const MUTATIONS = new Set(['/new', '/kill', '/rename', '/reorder', '/drop', '/clientlog',
-                           '/agent-event', '/branch', '/sleep/set', '/sleep/setup',
+                           '/agent-event', '/branch', '/sleep/set', '/sleep/setup', '/accounts/add',
                            '/file', '/folder/new', '/folder/rename', '/folder/delete', '/folder/reorder',
-                           '/now/add', '/now/drop', '/now/order'])
+                           '/now/add', '/now/drop', '/now/order', '/restore', '/reopen'])
 
 function guard(req, res) {
   if (!LOCAL_HOST.test(req.headers.host || '')) {
@@ -1134,6 +1183,9 @@ async function route(req, res) {
     res.writeHead(405, {'content-type':'application/json', 'allow':'POST'})
     return res.end(JSON.stringify({ error: 'use_post' }))
   }
+  // Every successful mutation may change the rail snapshot; debounced, so a
+  // burst (a restore, a drag, status-line events) writes once.
+  if (MUTATIONS.has(p)) res.on('finish', () => { if (res.statusCode < 400) scheduleSnapshot() })
 
   if (p === '/health')   return json(res, { ok: true, tmux: TMUX, pid: process.pid })
   /* `?folders=1` asks for the folder list too, from the same read: a page that
@@ -1144,7 +1196,12 @@ async function route(req, res) {
      for the pages already open. */
   if (p === '/sessions') {
     const data = await sessionsCached()
-    return json(res, url.searchParams.get('folders') === '1' ? { sessions: data, folders: folderStore.get(), now: nowStore.get() } : data)
+    // …and the account names (never tokens), for the badges and the picker.
+    return json(res, url.searchParams.get('folders') === '1'
+      ? { sessions: data, folders: folderStore.get(), accounts: readAccounts(ACCOUNTS_FILE),
+          now: nowStore.get(), restorable: restorableCount(data),
+          closed: snapStore.get().closed.map(e => ({ key: e.key, label: e.label, cwd: e.cwd, cmd: e.cmd,
+            provider: e.provider, account: e.account, folder: e.folder, closedAt: e.closedAt })) } : data)
   }
   if (p === '/skills')   return json(res, await skillIndex())
   if (p === '/projects') return json(res, await readProjects())
@@ -1196,6 +1253,7 @@ async function route(req, res) {
       }
       m.limits = clean
     }
+    m.account = validAccount(m.account) ? m.account : ''
     applyAgentEvent(m)
     return json(res, { ok: true })
   }
@@ -1433,7 +1491,12 @@ async function route(req, res) {
     return json(res, { ok: true })
   }
   if (p === '/kill' && url.searchParams.get('id')) {
-    await tmux(['kill-session', '-t', PREFIX + url.searchParams.get('id')])
+    const id = url.searchParams.get('id')
+    pendingKills.add(id)
+    await tmux(['kill-session', '-t', PREFIX + id])
+    // Record the close now, not on the debounce: a tab you closed on purpose
+    // must not come back as "missing" after a crash a second later.
+    await layoutWrite(flushSnapshot)
     return json(res, { ok: true })
   }
   if (p === '/resolve') {
@@ -1473,11 +1536,168 @@ async function route(req, res) {
       res.writeHead(400, {'content-type':'application/json'})
       return res.end(JSON.stringify({ error: 'no_deepseek_launcher' }))
     }
+    /* An account that is not there is refused, never swapped for the main
+       login: that would spend the quota the user did not pick. */
+    const account = q.get('cmd') === 'claude' ? q.get('account') || undefined : undefined
+    if (account && !knownAccount(account)) return json(res, { error: 'no_such_account' }, 400)
     // Inside layoutWrite, so a poll cannot see the tab a moment before its folder.
     await layoutWrite(() => createSession({ id, cmd: deepseek ? 'claude' : (q.get('cmd') || 'shell'),
       cwd: q.get('cwd') || HOME, cols: Number(q.get('cols')), rows: Number(q.get('rows')),
-      skip: q.get('skip') === '1', resume, provider: deepseek ? 'deepseek' : undefined,
+      skip: q.get('skip') === '1', resume, provider: deepseek ? 'deepseek' : undefined, account,
       folder: folderOf({ folder: wantFolder }, folderStore.get()) }))
+    return json(res, { id })
+  }
+
+  /* Restore all missing snapshot tabs in one go — the button after a crash,
+     reboot or accidental tmux death. Each tab comes back with its saved cwd,
+     label, folder, group, permissions, provider/account and conversation. */
+  if (p === '/restore') {
+    const preLive = await sessionsCached()
+    const preLiveIds = new Set(preLive.map(s => s.id))
+    if (!snapStore.get().tabs.some(e => !e.id || !preLiveIds.has(e.id)))
+      return json(res, { ok: true, created: 0, skipped: [] })
+    const created = new Map(), skipped = []
+    await layoutWrite(async () => {
+      /* Re-read inside the lock: two windows clicking Restore together must
+         not both create the same missing tabs. */
+      const liveIds = new Set((await listSessions()).map(s => s.id))
+      const missing = snapStore.get().tabs.filter(e => !e.id || !liveIds.has(e.id))
+      if (!missing.length) return
+      const taken = new Set(liveIds)
+      const mint = () => {
+        let t = Date.now(), id
+        do { id = 's' + t.toString(36); t++ } while (taken.has(id) || !validTab(id))
+        taken.add(id)
+        return id
+      }
+      for (const e of missing){
+        if (!(await isDir(e.cwd))) { skipped.push({ key: e.key, label: e.label, why: 'no_such_directory' }); continue }
+        if (e.cmd === 'claude' && e.provider === 'deepseek' && !existsSync(DEEPSEEK_BIN)) {
+          skipped.push({ key: e.key, label: e.label, why: 'no_deepseek_launcher' }); continue
+        }
+        if (e.cmd === 'claude' && e.account && !knownAccount(e.account)) {
+          skipped.push({ key: e.key, label: e.label, why: 'no_such_account' }); continue
+        }
+        const id = mint()
+        const deepseek = e.cmd === 'claude' && e.provider === 'deepseek'
+        const account = e.cmd === 'claude' ? (e.account || undefined) : undefined
+        const resume = e.cmd === 'claude' && e.conv && CONV_ID.test(e.conv) ? e.conv : undefined
+        try {
+          await createSession({ id, cmd: e.cmd === 'claude' ? 'claude' : 'shell', cwd: e.cwd,
+            skip: e.skip, resume, provider: deepseek ? 'deepseek' : undefined, account,
+            folder: folderOf({ folder: e.folder ?? '' }, folderStore.get()), label: e.label })
+          if (e.group) await tmux(['set-option', '-t', PREFIX + id, '@oneterm_group', e.group])
+          if (resume) pendingConv.set(id, resume)
+          created.set(e.key, id)
+        } catch (err) {
+          skipped.push({ key: e.key, label: e.label, why: String(err?.message ?? err) })
+        }
+      }
+      const snap = snapStore.get()
+      const skippedKeys = new Set(skipped.map(x => x.key))
+      if (!created.size && !skippedKeys.size) return
+      const liveNowSet = new Set((await listSessions()).map(s => s.id))
+      const entryId = new Map(snap.tabs.map(e => [e.key, created.get(e.key) ?? e.id]))
+      if (created.size) {
+        const snapshotIds = new Set(snap.tabs.map(e => entryId.get(e.key)).filter(id => id && liveNowSet.has(id)))
+        const extras = [...liveNowSet].filter(id => !snapshotIds.has(id))
+        const ordered = [...extras, ...snap.tabs.map(e => entryId.get(e.key)).filter(id => id && liveNowSet.has(id))]
+        const unique = [...new Set(ordered)]
+        if (unique.length) await writeOrder(unique)
+        const after = await listSessions()
+        const bad = brokenGroups(after, folderStore.get())
+        if (bad.size) for (const s of after)
+          if (bad.has(s.group)) await tmux(['set-option', '-u', '-t', PREFIX + s.id, '@oneterm_group'])
+      }
+      /* Skipped entries cannot come back (folder, account or launcher gone):
+         drop them so the Restore count does not stick forever. */
+      const nextTabs = snap.tabs
+        .filter(e => !skippedKeys.has(e.key))
+        .map(e => created.has(e.key) ? { ...e, id: created.get(e.key) } : e)
+      const nextNowKeys = snap.now.filter(k => !skippedKeys.has(k))
+      await snapStore.save({ tabs: nextTabs, now: nextNowKeys, closed: snap.closed })
+      const mapped = nextNowKeys.map(k => entryId.get(k)).filter(id => id && liveNowSet.has(id))
+      const curLive = nowStore.get().filter(id => liveNowSet.has(id) && !mapped.includes(id))
+      const nextNow = [...new Set([...mapped, ...curLive])]
+      if (JSON.stringify(nextNow) !== JSON.stringify(nowStore.get())) await nowStore.save(nextNow)
+    })
+    return json(res, { ok: true, created: created.size, skipped })
+  }
+
+  /* Reopen a recently closed tab by its snapshot key, or all of them when no
+     key is given. Same rules as /restore: the saved folder, group, account,
+     provider and conversation come back; a tab that can no longer be created
+     is skipped with a reason rather than silently swapped to another account. */
+  if (p === '/reopen') {
+    const key = url.searchParams.get('key') || ''
+    const created = [], skipped = []
+    await layoutWrite(async () => {
+      const snap = snapStore.get()
+      const picks = key ? snap.closed.filter(e => e.key === key) : snap.closed.slice()
+      if (!picks.length) return
+      const liveIds = new Set((await listSessions()).map(s => s.id))
+      const taken = new Set(liveIds)
+      const mint = () => {
+        let t = Date.now(), id
+        do { id = 's' + t.toString(36); t++ } while (taken.has(id) || !validTab(id))
+        taken.add(id)
+        return id
+      }
+      for (const e of picks){
+        if (!(await isDir(e.cwd))) { skipped.push({ key: e.key, label: e.label, why: 'no_such_directory' }); continue }
+        if (e.cmd === 'claude' && e.provider === 'deepseek' && !existsSync(DEEPSEEK_BIN)) {
+          skipped.push({ key: e.key, label: e.label, why: 'no_deepseek_launcher' }); continue
+        }
+        if (e.cmd === 'claude' && e.account && !knownAccount(e.account)) {
+          skipped.push({ key: e.key, label: e.label, why: 'no_such_account' }); continue
+        }
+        const id = mint()
+        const deepseek = e.cmd === 'claude' && e.provider === 'deepseek'
+        const account = e.cmd === 'claude' ? (e.account || undefined) : undefined
+        const resume = e.cmd === 'claude' && e.conv && CONV_ID.test(e.conv) ? e.conv : undefined
+        try {
+          await createSession({ id, cmd: e.cmd === 'claude' ? 'claude' : 'shell', cwd: e.cwd,
+            skip: e.skip, resume, provider: deepseek ? 'deepseek' : undefined, account,
+            folder: folderOf({ folder: e.folder ?? '' }, folderStore.get()), label: e.label })
+          if (e.group) await tmux(['set-option', '-t', PREFIX + id, '@oneterm_group', e.group])
+          if (resume) pendingConv.set(id, resume)
+          created.push({ key: e.key, id })
+        } catch (err) {
+          skipped.push({ key: e.key, label: e.label, why: String(err?.message ?? err) })
+        }
+      }
+      const doneKeys = new Set([...created.map(x => x.key), ...skipped.map(x => x.key)])
+      if (!doneKeys.size) return
+      if (created.length){
+        const liveNow = (await listSessions()).map(s => s.id)
+        const liveSet = new Set(liveNow)
+        const restoredIds = created.map(x => x.id).filter(id => liveSet.has(id))
+        const ordered = [...restoredIds, ...liveNow.filter(id => !restoredIds.includes(id))]
+        if (ordered.length) await writeOrder([...new Set(ordered)])
+        const after = await listSessions()
+        const bad = brokenGroups(after, folderStore.get())
+        if (bad.size) for (const s of after)
+          if (bad.has(s.group)) await tmux(['set-option', '-u', '-t', PREFIX + s.id, '@oneterm_group'])
+      }
+      const nextClosed = snap.closed.filter(e => !doneKeys.has(e.key))
+      await snapStore.save({ tabs: snap.tabs, now: snap.now, closed: nextClosed })
+    })
+    const hit = key ? created.find(x => x.key === key)?.id : null
+    return json(res, { ok: true, created: created.length, id: hit ?? created[0]?.id ?? null, skipped })
+  }
+
+  /* Signing in is interactive, so it gets a tab: the script asks for a name,
+     runs `claude setup-token` and saves the token to the Keychain. */
+  if (p === '/accounts/add') {
+    const q = url.searchParams
+    const id = 's' + Date.now().toString(36)
+    const wantFolder = q.get('folder') ?? ''
+    if (wantFolder !== '' && !validFolder(wantFolder)) return json(res, { error: 'bad_folder' }, 400)
+    await layoutWrite(() => createSession({ id, cmd: 'shell', cwd: HOME, label: 'add account',
+      cols: Number(q.get('cols')), rows: Number(q.get('rows')),
+      folder: folderOf({ folder: wantFolder }, folderStore.get()),
+      run: `ONETERM_TMUX=${shq(TMUX)} ONETERM_ACCOUNTS_FILE=${shq(ACCOUNTS_FILE)} ` +
+           `${shq(process.execPath)} ${shq(ADD_ACCOUNT_BIN)}` }))
     return json(res, { id })
   }
 
@@ -1574,6 +1794,8 @@ async function route(req, res) {
       if (!resume) return json(res, { error: 'no_conversation' }, 409)
     }
     if (!(await isDir(cwd))) return json(res, { error: 'no_such_directory', cwd }, 400)
+    // A branch stays on its parent's account.
+    if (parent.account && !knownAccount(parent.account)) return json(res, { error: 'no_such_account' }, 400)
 
     /* Where the source ends, read BEFORE the fork starts. If it grows in the
        moment between here and claude reading it, the fallback above sees a
@@ -1593,7 +1815,7 @@ async function route(req, res) {
         cols: Number(q.get('cols')), rows: Number(q.get('rows')),
         skip: parent.skip, resume, fork: true,
         // a branch of a DeepSeek chat continues on DeepSeek, not on the subscription
-        provider: parent.provider,
+        provider: parent.provider, account: parent.account ?? undefined,
         // …and in the parent's folder
         folder,
         label: branchLabel(parent.label, list.map(s => s.label)) })
@@ -1797,8 +2019,10 @@ async function stampServerDefaults() {
 
 await folderStore.load()
 await nowStore.load()
+await snapStore.load()
 server.listen(PORT, '127.0.0.1', async () => {
   await stampServerDefaults()
   await loadHookState()
+  scheduleSnapshot(300)
   console.log(`oneterm → http://localhost:${PORT}  (tmux: ${TMUX}, locale: ${LOCALE})`)
 })

@@ -80,6 +80,16 @@ if ! node "$DIR/test/branch.test.mjs" >/tmp/oneterm-branch.log 2>&1; then
 fi
 echo "  branching tests pass ($(grep -c '✓' /tmp/oneterm-branch.log) checks)"
 
+# An account decides whose quota a tab spends, and its token must stay in the
+# Keychain. The launcher is run for real, against fake `security` and `claude`.
+if ! node "$DIR/test/accounts.test.mjs" >/tmp/oneterm-accounts.log 2>&1; then
+  echo
+  echo "✗ account tests FAILED — NOT restarting."
+  sed 's/^/  /' /tmp/oneterm-accounts.log | tail -25
+  exit 1
+fi
+echo "  account tests pass ($(grep -c '✓' /tmp/oneterm-accounts.log) checks)"
+
 # Groups decide where a dragged tab lands and which tmux option it gets, and
 # the page imports the very same module. One wrong rule loses a tab's group or
 # leaves a group of one, so the drop rules are gated like the branch ones.
@@ -103,6 +113,16 @@ for t in folders folderstore; do
   fi
   echo "  folder tests ($t) pass ($(grep -c '✓' /tmp/oneterm-$t.log) checks)"
 done
+
+# The tab snapshot is what brings tabs back after a crash. A bad parse or a
+# snapshot that drops missing entries would lose them again on the next boot.
+if ! node "$DIR/test/tabsnap.test.mjs" >/tmp/oneterm-tabsnap.log 2>&1; then
+  echo
+  echo "✗ tab snapshot tests FAILED — NOT restarting."
+  sed 's/^/  /' /tmp/oneterm-tabsnap.log | tail -25
+  exit 1
+fi
+echo "  tab snapshot tests pass ($(grep -c '✓' /tmp/oneterm-tabsnap.log) checks)"
 
 # The awake switch writes a sudoers rule. A rule that drifts from the commands
 # the host sends makes the switch ask for a password; a broader one is a hole.

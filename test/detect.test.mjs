@@ -173,6 +173,44 @@ console.log('\n6. kind from the process table, not the launch tag')
   is(processTable('').args.size, 0, 'an empty ps read is an empty table (the host then skips, never demotes)')
 }
 
+/* ── 7. a prompt-shaped line in the TRANSCRIPT is not a live prompt ────────── */
+/* 2026-12-16: two tabs glowed amber on an idle prompt. One held the operator's
+ * own sent message "❯ 2. Mark our own…" (an answer typed as "2. …"); the other
+ * held an assistant reply QUOTING a real selector, indent and footer included —
+ * so no reading of the text alone can tell them apart. Position can: Claude
+ * Code hides its input box while a dialog is up, so a prompt shape above an
+ * idle input box is history. Shapes copied from those live panes. */
+console.log('\n7. transcript text above an idle input box is not a prompt')
+{
+  const RULE = '─'.repeat(120)
+  const idleBox = [RULE, '❯ ', RULE,
+    '  /Users/olegdeduchenko/Projects/oneterm | Opus 5.5 |  21%',
+    '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 6 agents']
+  const echoed = ['⏺ Want me to mark both fixes as not billable?', '',
+    '❯ 2. Mark our own bug-fix rework as not billable, since those fixes repaired bugs', '',
+    '  Ran 2 shell commands', '', '⏺ Done. Both fixes are now non-billable.', '',
+    '✻ Churned for 32s · done 6:49 PM', '', ...idleBox].join('\n')
+  is(classify(echoed, 'claude').waiting, false, 'the operator\'s own "❯ 2. …" message, echoed in history')
+  const quoted = ['  Telling them apart: in another tab I looked at a real live selector:', '',
+    '    ❯ 1. Coffee, black          ← indented, inside the question box',
+    '    ↑/↓ to navigate · enter to select · esc to cancel', '',
+    '✻ Worked for 40s · done 7:25 PM', '', ...idleBox].join('\n')
+  is(classify(quoted, 'claude').waiting, false, 'a reply quoting a selector, footer and all')
+  const typed = ['⏺ Pick one.', '', RULE, '❯ 1. this is what I am typing', RULE,
+    '  ⏵⏵ auto mode on (shift+tab to cycle)'].join('\n')
+  is(classify(typed, 'claude').waiting, false, 'a numbered answer still being typed in the input box')
+  const live = ['✻ Cooked for 51s · done 5:16 PM', '',
+    '❯ ok can you create a question with multiple choice', '', RULE,
+    '  Ask · Parking spot', '',
+    '  │ Session parking question: which snack runs this codebase?',
+    '  ❯ 1. Coffee, black', '       The classic. No notes.', '    2. Energy drink',
+    '    3. Type something else', '', '  ↑/↓ to navigate · enter to select · esc to cancel'].join('\n')
+  is(classify(live, 'claude').waiting, true, 'a live question dialog (no input box under it) still waits')
+  const perm = ['⏺ Bash(rm -rf build)', RULE, ' Bash command', '   rm -rf build', '',
+    ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'].join('\n')
+  is(classify(perm, 'claude').waiting, true, 'a live permission prompt still waits')
+}
+
 console.log(`\n─────────────────────────────\n  ${pass} passed, ${fail} failed`)
 console.log(fail ? '  detection is WRONG — do not ship\n' : '  detection matches every real pane.\n')
 process.exit(fail ? 1 : 0)

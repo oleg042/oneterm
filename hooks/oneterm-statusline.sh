@@ -86,6 +86,10 @@ for key in ("five_hour", "seven_day", "spend_limit"):
     except Exception:
         pass
 
+# Set by bin/claude-account.sh on a tab running an extra account; empty is the
+# main login. The host uses it to keep the limits of each account apart.
+account = os.environ.get("ONETERM_ACCOUNT", "")
+
 # line 1: debounce key   line 2: request body   line 3: our own status line
 sig = body = ""
 if pct is not None:
@@ -93,7 +97,8 @@ if pct is not None:
     # rail has to follow, so they belong in the key rather than waiting for the
     # context percent to happen to change.
     sig = "|".join([model, str(pct)]
-                   + [k + str(v["pct"]) for k, v in sorted(limits.items())])
+                   + [k + str(v["pct"]) for k, v in sorted(limits.items())]
+                   + ([account] if account else []))
     body = json.dumps({
         "id":            os.environ.get("ONETERM_SESSION", ""),
         "action":        "status",
@@ -102,6 +107,7 @@ if pct is not None:
         "ctxPct":        pct,
         "ctxSize":       c.get("context_window_size") or 0,
         "limits":        limits,
+        "account":       account,
     })
 
 # The fallback line, used only when no status line existed before us. Built

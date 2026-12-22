@@ -3,7 +3,7 @@
  * the user, or the exact thing a reviewer said would.
  *   node test/agentstate.test.mjs */
 import { hookWorking, applyEvent, decideWorking, pruneAgents, tailDiffArms,
-         registryStatus, registrySessionId, AGENT_TTL_MS } from '../agentstate.mjs'
+         registryStatus, registrySessionId, freshestLimits, AGENT_TTL_MS } from '../agentstate.mjs'
 
 let pass = 0, fail = 0
 const ok  = m => { pass++; console.log(`  \x1b[32m✓\x1b[0m ${m}`) }
@@ -338,6 +338,21 @@ console.log('\n16. the session id the rail copies — the registry\'s, under the
   is(registrySessionId(undefined, ours), undefined, 'no file (an older Claude Code) → no id')
   is(registrySessionId({ ...entry, pid: undefined }, { pid: undefined, tmux: 'oneterm_smvebagvj' }),
      undefined, 'no live claude pid → no id, even if a file happens to lack one too')
+}
+
+console.log('\nrate limits are per account')
+{
+  const now = 1_000_000_000_000, later = now / 1000 + 3600
+  const report = (account, pct, at) => applyEvent(undefined,
+    { action: 'status', account, limits: { five_hour: { pct, resets: later } } }, at)
+  const entries = [report('', 10, now), report('aclient1', 90, now + 5), report(undefined, 20, now + 1)]
+  is(freshestLimits(entries, '', now).five_hour.pct, 20,
+     'the main login reads its own newest, not a newer one from another account')
+  is(freshestLimits(entries, 'aclient1', now).five_hour.pct, 90, 'the extra account reads its own')
+  is(freshestLimits(entries, 'aother99', now), undefined, 'an account with no report shows nothing')
+  is(freshestLimits(entries, '', now + 4000_000), undefined, 'a window past its reset is dropped')
+  is(freshestLimits([{ limits: { five_hour: { pct: 7, resets: later } }, limitsAt: now }], '', now).five_hour.pct, 7,
+     'state saved before accounts existed counts as the main login')
 }
 
 console.log(`\n─────────────────────────────\n  ${pass} passed, ${fail} failed`)

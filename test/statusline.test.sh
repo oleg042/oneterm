@@ -179,6 +179,14 @@ sl "${PAY//Fable 5.1/Opus}"
 [ "$(cat "$TMPDIR/oneterm-sl-d1")" = "Opus|81" ] && ok "and the key follows the model" \
                                                  || bad "key did not follow the model switch"
 
+# an extra account's numbers must say whose they are, even at an unchanged percent
+ONETERM_ACCOUNT=aclient1 sl "${PAY//Fable 5.1/Opus}"
+[ "$(posts)" = "4" ] && tail -1 "$LOG" | grep -q '"account": *"aclient1"' \
+  && ok "an extra account reports under its own id" || bad "account missing: $(tail -1 "$LOG")"
+sl "${PAY//Fable 5.1/Opus}"
+tail -1 "$LOG" | grep -q '"account": *""' && ok "and the main login reports none" \
+  || bad "main login carried an account: $(tail -1 "$LOG")"
+
 # ── THE REGRESSION: a failed report must not count as reported ──────────────
 # The host is restartable and bin/reload.sh is the normal way to ship a change.
 # Every session re-renders during that window, so every POST fails. Marking the
