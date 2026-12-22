@@ -489,10 +489,13 @@ async function readTranscriptMessages(path){
         start = nl + 1
         if (!line.trim()) continue
         // Cheap prefilter: most transcript lines are assistant/tool output,
-        // often huge. Only user records without a tool result can be prompts;
+        // often huge. A prompt is either a user record without a tool result
+        // or a queued_command attachment (typed while Claude was working);
         // skip the rest before JSON.parse on multi-hundred-MB transcripts.
-        if (!line.includes('"type":"user"') || line.includes('"tool_result"') ||
-            line.includes('"isSidechain":true')) continue
+        const isUserPrompt = line.includes('"type":"user"') && !line.includes('"tool_result"')
+        const isQueuedPrompt = line.includes('"type":"attachment"') &&
+          line.includes('"queued_command"') && line.includes('"humanTurn":true')
+        if ((!isUserPrompt && !isQueuedPrompt) || line.includes('"isSidechain":true')) continue
         let obj
         try { obj = JSON.parse(line) } catch { continue }
         const m = userMessageOf(obj)

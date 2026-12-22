@@ -41,6 +41,14 @@ eq(userMessageOf({ type: 'user', origin: { kind: 'human' }, message: { content: 
 
 const human = content => ({ type: 'user', origin: { kind: 'human' }, message: { content } })
 const queued = (prompt, more = {}) => ({ type: 'attachment', attachment: { type: 'queued_command', commandMode: 'prompt', humanTurn: true, prompt, ...more } })
+eq(userMessageOf(queued('typed while busy')).text, 'typed while busy',
+  'a prompt queued while Claude worked is listed in the drawer')
+eq(userMessageOf(queued([{ type: 'text', text: 'with a picture' }, { type: 'image' }])).text, 'with a picture',
+  'a queued prompt with an image keeps its text')
+eq(userMessageOf(queued('<agent-message>hi</agent-message>', { humanTurn: undefined })), null,
+  'a queued attachment without humanTurn is skipped')
+eq(userMessageOf({ type: 'attachment', attachment: { type: 'file' } }), null,
+  'other attachments are not prompts')
 eq(askOf(human('do it')), 'do it', 'ask: a typed prompt')
 eq(askOf(queued('and also this')), 'and also this', 'ask: a prompt typed while Claude was working')
 eq(askOf(queued([{ type: 'text', text: 'with a picture' }, { type: 'image' }])), 'with a picture', 'ask: a queued prompt with an image')

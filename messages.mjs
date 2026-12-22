@@ -17,7 +17,19 @@ export const normalizeForMatch = s =>
 
 /** The prompt text of a transcript record, or null for tools/results/meta. */
 export function userMessageOf(record){
-  if (!record || record.type !== 'user' || record.isMeta === true || record.isSidechain === true) return null
+  if (!record || record.isMeta === true || record.isSidechain === true) return null
+  // A prompt typed while Claude was still working is delivered mid-turn as
+  // an attachment record, not a user record — it is still something you asked.
+  if (record.type === 'attachment'){
+    const a = record.attachment
+    if (a?.type !== 'queued_command' || a.humanTurn !== true) return null
+    const text = typeof a.prompt === 'string' ? a.prompt
+      : Array.isArray(a.prompt) ? a.prompt.map(b => b?.type === 'text' ? b.text : '').join('\n') : ''
+    const trimmed = text.trim()
+    if (!trimmed) return null
+    return { at: Date.parse(record.timestamp || a.timestamp || '') || 0, text: trimmed }
+  }
+  if (record.type !== 'user') return null
   // Claude Code names who a turn came from. A finished background task or
   // another agent writes a user record too; neither is something you typed.
   if (record.origin?.kind && record.origin.kind !== 'human') return null

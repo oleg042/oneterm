@@ -39,6 +39,8 @@ const lines = [
   { type: 'user', message: { role: 'user', content: '<command-name>/compact</command-name>' }, timestamp: '2026-12-22T10:00:02Z' },
   { type: 'user', message: { role: 'user', content: '[Request interrupted by user]' }, timestamp: '2026-12-22T10:00:03Z' },
   { type: 'user', message: { role: 'user', content: 'second prompt' }, timestamp: '2026-12-22T10:00:04Z' },
+  { type: 'attachment', attachment: { type: 'queued_command', commandMode: 'prompt', humanTurn: true,
+      prompt: 'queued while busy' }, timestamp: '2026-12-22T10:00:05Z' },
 ]
 writeFileSync(TRANSCRIPT, lines.map(x => JSON.stringify(x)).join('\n') + '\n')
 writeFileSync(AGENT_STATE, JSON.stringify({
@@ -91,11 +93,13 @@ try {
   const visible = await get('/sessions')
   eq(visible.body.map(s => [s.id, s.cmd]), [[SID, 'claude']], 'the fake Claude tab is in the rail')
   const [a, b] = await Promise.all([get(`/messages?id=${SID}`), get(`/messages?id=${SID}`)])
-  eq([a.status, a.body.messages?.length], [200, 2], 'prompts are listed, plumbing filtered out')
-  eq(a.body.messages.map(m => m.preview), ['first prompt', 'second prompt'], 'previews are the two real prompts')
-  eq(a.body.total, 2, 'total counts every parsed prompt')
-  eq(b.body.messages?.length, 2, 'two concurrent first requests do not duplicate the prompt list')
-  eq(b.body.messages.map(m => m.preview), ['first prompt', 'second prompt'], 'the second concurrent answer is identical')
+  eq([a.status, a.body.messages?.length], [200, 3], 'prompts are listed, plumbing filtered out')
+  eq(a.body.messages.map(m => m.preview), ['first prompt', 'second prompt', 'queued while busy'],
+    'previews are the real prompts, including the queued one')
+  eq(a.body.total, 3, 'total counts every parsed prompt')
+  eq(b.body.messages?.length, 3, 'two concurrent first requests do not duplicate the prompt list')
+  eq(b.body.messages.map(m => m.preview), ['first prompt', 'second prompt', 'queued while busy'],
+    'the second concurrent answer is identical')
 
   eq((await get('/messages?id=nope')).status, 404, 'an unknown session is 404')
   eq((await get('/scroll-to')).status, 405, 'GET /scroll-to is refused (it changes the pane)')
@@ -107,8 +111,8 @@ try {
   appendFileSync(TRANSCRIPT, Array.from({ length: 110 }, (_, i) => JSON.stringify(
     { type: 'user', message: { role: 'user', content: 'later prompt ' + i }, timestamp: '2026-12-22T11:00:00Z' })).join('\n') + '\n')
   const long = (await get(`/messages?id=${SID}`)).body
-  eq([long.messages.length, long.total], [100, 112], 'a long conversation lists its newest 100 of 112')
-  eq([long.messages[0].i, long.messages.at(-1).i], [12, 111], 'each carries its number in the conversation')
+  eq([long.messages.length, long.total], [100, 113], 'a long conversation lists its newest 100 of 113')
+  eq([long.messages[0].i, long.messages.at(-1).i], [13, 112], 'each carries its number in the conversation')
   eq((await post(`/scroll-to?id=${SID}&i=5`)).status, 404, 'a prompt that left the list is 404, not its neighbour')
 } catch (e) {
   if (e.message !== 'not isolated') bad(`threw: ${e.stack || e}`)
