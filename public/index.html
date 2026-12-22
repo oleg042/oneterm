@@ -1906,7 +1906,7 @@ let railOwed = false
 
 function beginDrag(e, el, id){
   if (e.button !== 0 || renaming || drag) return      // one drag at a time, whatever the pointers do
-  if (e.target.closest('.x, .br, .cp, .nd, input')) return     // row buttons, rename field
+  if (e.target.closest('.x, .br, .cp, .nd, .ms, input')) return     // row buttons, rename field
   /* The rows, not the list's children: a group wraps its own. */
   const rows = [...$('slist').querySelectorAll('.sess')]
   const idx = rows.indexOf(el)
