@@ -2745,6 +2745,14 @@ async function jumpToMessage(i){
   } finally { msgsBusy = false }
 }
 $('msgClose').onclick = closeMessages
+/* Anywhere outside the drawer (terminal, other rail rows, folder chips)
+   collapses it; the list glyph itself is left to its own toggle. Capture so
+   the press closes it before the terminal takes focus. */
+addEventListener('pointerdown', e => {
+  if (!msgsOpen) return
+  if (e.target.closest?.('#msgs, .ms')) return
+  closeMessages()
+}, true)
 addEventListener('keydown', e => {
   if (e.key === 'Escape' && msgsOpen && !openSheet && !fmenu && !fsureFor && !renaming){
     e.preventDefault(); closeMessages()
