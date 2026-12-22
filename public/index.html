@@ -420,10 +420,10 @@ body.rail-dragging .sess .x,body.rail-dragging .sess .br{opacity:0}
   transition:background var(--sp) var(--ease),color var(--sp) var(--ease),opacity var(--sp)}
 .ico:hover{background:var(--raise);color:var(--ink)}
 .ico.muted{opacity:.35}
-.ico.restore,.ico.closed{width:auto;min-width:30px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;gap:3px;color:var(--accent)}
-.ico.restore[hidden],.ico.closed[hidden]{display:none}
-.ico.restore em,.ico.closed em{font-style:normal;font-family:var(--mono);font-size:9.5px;color:var(--muted)}
-.ico.restore:hover,.ico.closed:hover{color:var(--ink)}
+.ico.restore{width:auto;min-width:30px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;gap:3px;color:var(--accent)}
+.ico.restore[hidden]{display:none}
+.ico.restore em{font-style:normal;font-family:var(--mono);font-size:9.5px;color:var(--muted)}
+.ico.restore:hover{color:var(--ink)}
 .ico.restore:disabled{opacity:.5;cursor:progress}
 .closedall{padding:4px 10px;border-radius:var(--r);font-size:11px;color:var(--muted);
   border:1px solid var(--line2);transition:background var(--sp) var(--ease),color var(--sp) var(--ease)}
@@ -645,7 +645,7 @@ kbd{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
       <button class="railbtn" id="resumeBtn"><i class="g">&#8635;</i><span>Resume session</span></button>
     <div class="iconrow">
       <button class="ico restore" id="restoreBtn" hidden title="Restore tabs"><span>&#8634;</span><em id="restoreCount"></em></button>
-      <button class="ico closed" id="closedBtn" hidden title="Recently closed"><span>&#8630;</span><em id="closedCount"></em></button>
+      <button class="ico" id="closedBtn" title="Recently closed">&#8630;</button>
       <button class="ico" id="themeBtn" title="Light / dark">&#9680;</button>
       <button class="ico" id="soundBtn" title="Sound">&#9834;</button>
       <button class="awake" id="awakeBtn" hidden><i></i><span>awake</span></button>
@@ -3012,12 +3012,10 @@ $('restoreBtn').onclick = async () => {
    shows tab label, age, folder and cwd; clicking a row reopens it with its
    saved folder/account/conversation. Hidden when nothing was closed. */
 function paintClosed(){
-  const b = $('closedBtn'), n = closedTabs.length
-  b.hidden = !(n > 0)
-  $('closedCount').textContent = n > 0 ? String(n) : ''
-  b.title = n > 0
-    ? `${n} recently closed tab${n === 1 ? '' : 's'} — click to see and reopen`
-    : 'No recently closed tabs'
+  const n = closedTabs.length
+  $('closedBtn').title = n > 0
+    ? `${n} recently closed tab${n === 1 ? '' : 's'}`
+    : 'Recently closed — nothing closed lately'
   if (closedOpen) renderClosed()
 }
 function renderClosed(){
@@ -3061,7 +3059,6 @@ async function reopenClosed(key){
   } finally { reopenBusy = false }
 }
 $('closedBtn').onclick = () => {
-  if (!closedTabs.length) return
   closedOpen = true
   renderClosed()
   $('closedsheet').classList.add('open')
